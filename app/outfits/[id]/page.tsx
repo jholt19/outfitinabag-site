@@ -20,7 +20,7 @@ export default async function OutfitPage({
   const { userId } = await auth();
 
   const bundle = await prisma.bundle.findUnique({
-    where: { id },
+    where: { id, published: true, isActive: true },
     include: {
       vendor: true,
     },

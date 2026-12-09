@@ -1,29 +1,19 @@
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
+import { isAdminIdentity } from "@/lib/authorization";
 
-export async function requireAdmin() {
+export async function getAdmin() {
   const { userId } = await auth();
-
-  if (!userId) {
-    redirect("/");
-  }
+  if (!userId) return null;
 
   const user = await currentUser();
+  return user?.id === userId && isAdminIdentity(user, process.env.ADMIN_EMAILS)
+    ? { userId }
+    : null;
+}
 
-  const email =
-    user?.emailAddresses?.[0]?.emailAddress?.toLowerCase() || "";
-
-  const admins =
-    process.env.ADMIN_EMAILS?.split(",")
-      .map((x) => x.trim().toLowerCase())
-      .filter(Boolean) || [];
-
-  if (!admins.includes(email)) {
-    redirect("/");
-  }
-
-  return {
-    userId,
-    email,
-  };
+export async function requireAdmin() {
+  const administrator = await getAdmin();
+  if (!administrator) redirect("/");
+  return administrator;
 }

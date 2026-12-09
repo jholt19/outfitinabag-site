@@ -70,9 +70,10 @@ export async function GET(req: Request) {
       .toUpperCase();
 
     const { userId } = await auth();
+    if (!userId) return Response.redirect(`${baseUrl}/account`, 303);
     const user = await currentUser();
 
-    const userEmail = user?.emailAddresses?.[0]?.emailAddress || undefined;
+    const userEmail = user?.primaryEmailAddress?.emailAddress || undefined;
 
     if (cartCheckout) {
       if (!userId) {
@@ -376,6 +377,7 @@ export async function GET(req: Request) {
         },
         metadata: {
           checkoutType: "single",
+          userId,
           bundleId: bundle.id,
           vendorId: bundle.vendorId,
           platformFeeCents: String(platformFeeCents),
@@ -383,6 +385,7 @@ export async function GET(req: Request) {
       },
       metadata: {
         checkoutType: "single",
+          userId,
         bundleId: bundle.id,
         vendorId: bundle.vendorId,
         platformFeeCents: String(platformFeeCents),
@@ -396,13 +399,13 @@ export async function GET(req: Request) {
     }
 
     return Response.redirect(session.url, 303);
-  } catch (error: any) {
+  } catch (error) {
     console.error("create-checkout-session GET error:", error);
 
     return Response.json(
       {
         ok: false,
-        error: error?.message || "Checkout failed.",
+        error: "Checkout failed.",
       },
       { status: 500 }
     );

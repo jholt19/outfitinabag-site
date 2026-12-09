@@ -6,7 +6,7 @@ export async function POST(req: Request) {
     const body = await req.json();
 
     const brandName = String(body.brandName || "").trim();
-    const contactEmail = String(body.contactEmail || "").trim();
+    const contactEmail = String(body.contactEmail || "").trim().toLowerCase();
     const website = String(body.website || "").trim();
     const instagram = String(body.instagram || "").trim();
     const products = String(body.products || "").trim();
@@ -28,14 +28,13 @@ export async function POST(req: Request) {
       },
     });
 
-    return NextResponse.json({ ok: true, application });
+    return NextResponse.json({ ok: true, applicationId: application.id });
   } catch (error) {
    console.error("Vendor application error:", error);
 
 return NextResponse.json(
   {
     error: "Failed to submit vendor application.",
-    details: error instanceof Error ? error.message : String(error),
   },
   { status: 500 }
 );

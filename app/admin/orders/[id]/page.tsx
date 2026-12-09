@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/lib/admin";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { markVendorPaidForOrder } from "../actions/markVendorPaidForOrder";
@@ -14,6 +15,7 @@ export default async function AdminOrderDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
+  await requireAdmin();
   const { id } = await params;
 
   const order = await prisma.order.findUnique({

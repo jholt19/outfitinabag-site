@@ -1,4 +1,7 @@
 import { NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { ownedVendor } from "@/lib/authorization";
+import { isSupportedImage } from "@/lib/image-upload";
 import { auth } from "@clerk/nextjs/server";
 import { v2 as cloudinary } from "cloudinary";
 
@@ -19,13 +22,19 @@ export async function POST(req: Request) {
       );
     }
 
+    const vendor = await prisma.vendor.findFirst({
+      where: ownedVendor(userId),
+      select: { id: true },
+    });
+    if (!vendor) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+
     const formData = await req.formData();
 
     const file = formData.get("file");
 
-    if (!file || !(file instanceof File)) {
+    if (!file || !(file instanceof File) || !isSupportedImage(file)) {
       return NextResponse.json(
-        { error: "No file uploaded" },
+        { error: "Choose a JPEG, PNG, WebP, or AVIF image no larger than 5 MB" },
         { status: 400 }
       );
     }

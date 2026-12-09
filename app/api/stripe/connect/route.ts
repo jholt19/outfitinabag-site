@@ -1,3 +1,5 @@
+import { auth } from "@clerk/nextjs/server";
+import { ownedVendor } from "@/lib/authorization";
 import Stripe from "stripe";
 import { prisma } from "@/lib/prisma";
 
@@ -15,7 +17,10 @@ function getBaseUrl() {
   return "http://localhost:3000";
 }
 
-export async function GET(req: Request) {
+export async function POST(req: Request) {
+  const { userId } = await auth();
+  if (!userId) return Response.json({ error: "Unauthorized" }, { status: 401 });
+
   try {
     const key = process.env.STRIPE_SECRET_KEY;
 
@@ -36,12 +41,16 @@ export async function GET(req: Request) {
       );
     }
 
-    const vendor = await prisma.vendor.findUnique({
-      where: { id: vendorId },
+    const vendor = await prisma.vendor.findFirst({
+      where: ownedVendor(userId, vendorId),
     });
 
     if (!vendor) {
       return Response.json({ error: "Vendor not found." }, { status: 404 });
+    }
+
+    if (vendor.status.toLowerCase() !== "approved") {
+      return Response.json({ error: "Vendor approval required." }, { status: 403 });
     }
 
     const stripe = new Stripe(key, {
@@ -60,7 +69,7 @@ export async function GET(req: Request) {
         metadata: {
           vendorId: vendor.id,
         },
-      });
+      }, { idempotencyKey: `vendor-connect:${vendor.id}` });
 
       stripeAccountId = account.id;
 
@@ -102,12 +111,12 @@ export async function GET(req: Request) {
     });
 
     return Response.redirect(accountLink.url, 303);
-  } catch (error: any) {
+  } catch (error) {
     console.error("Stripe Connect error:", error);
 
     return Response.json(
       {
-        error: error?.message || "Failed to create Stripe Connect account.",
+        error: "Failed to create Stripe Connect account.",
       },
       { status: 500 }
     );

@@ -1,5 +1,7 @@
 "use server";
 
+import { requireAdmin } from "@/lib/admin";
+import { isOwnedCloudinaryImage } from "@/lib/image-upload";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -12,12 +14,13 @@ cloudinary.config({
 });
 
 export async function uploadCloudinaryImage(formData: FormData) {
+  await requireAdmin();
   const bundleId = String(formData.get("bundleId") || "");
   const imageUrl = String(formData.get("imageUrl") || "").trim();
 
   try {
     if (!bundleId) throw new Error("Missing bundle ID");
-    if (!imageUrl) throw new Error("Missing image URL");
+    if (!isOwnedCloudinaryImage(imageUrl, process.env.CLOUDINARY_CLOUD_NAME)) throw new Error("Missing image URL");
 
     const uploaded = await cloudinary.uploader.upload(imageUrl, {
       folder: "outfitinabag/bundles",

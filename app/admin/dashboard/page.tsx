@@ -1,4 +1,6 @@
-export default function AdminDashboardPage() {
+import { requireAdmin } from "@/lib/admin";
+export default async function AdminDashboardPage() {
+  await requireAdmin();
   return (
     <main style={{ maxWidth: 1100, margin: "0 auto", padding: 24 }}>
       <h1 style={{ margin: 0, fontSize: 32, fontWeight: 950 }}>

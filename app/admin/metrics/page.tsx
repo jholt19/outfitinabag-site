@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/lib/admin";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 
@@ -66,6 +67,7 @@ function compute(rows: OrderRow[], TAKE_RATE: number) {
 }
 
 export default async function AdminMetricsPage() {
+  await requireAdmin();
   const since7 = daysAgo(7);
   const since30 = daysAgo(30);
 

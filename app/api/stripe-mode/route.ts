@@ -1,7 +1,9 @@
+import { getAdmin } from "@/lib/admin";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  if (!(await getAdmin())) return Response.json({ error: "Forbidden" }, { status: 403 });
   const key = process.env.STRIPE_SECRET_KEY || "";
 
   let stripeMode = "unknown";

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { notFound } from "next/navigation";
+import { ownedOrder } from "@/lib/authorization";
 import { auth } from "@clerk/nextjs/server";
 
 import { prisma } from "@/lib/prisma";
@@ -83,10 +84,7 @@ export default async function OrderTrackingPage({
   }
 
   const order = await prisma.order.findFirst({
-    where: {
-      id: orderId,
-      clerkUserId: userId,
-    },
+    where: ownedOrder(userId, orderId),
     include: {
       items: {
         include: {

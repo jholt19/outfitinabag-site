@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/lib/admin";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 
@@ -5,6 +6,7 @@ export const dynamic = "force-dynamic";
 
 async function approveVendorApplication(formData: FormData) {
   "use server";
+  await requireAdmin();
 
   const applicationId = String(formData.get("applicationId") || "");
 
@@ -46,6 +48,7 @@ async function approveVendorApplication(formData: FormData) {
 
 async function rejectVendorApplication(formData: FormData) {
   "use server";
+  await requireAdmin();
 
   const applicationId = String(formData.get("applicationId") || "");
 
@@ -64,6 +67,7 @@ async function rejectVendorApplication(formData: FormData) {
 }
 
 export default async function VendorApplicationsPage() {
+  await requireAdmin();
   const applications = await prisma.vendorApplication.findMany({
     orderBy: {
       createdAt: "desc",

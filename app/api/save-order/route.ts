@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { auth } from "@clerk/nextjs/server";
 import Stripe from "stripe";
 
 import { prisma } from "@/lib/prisma";
@@ -13,6 +14,8 @@ function isStripeProduct(
 }
 
 export async function POST(req: Request) {
+  const { userId: callerId } = await auth();
+  if (!callerId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const key = process.env.STRIPE_SECRET_KEY;
 
@@ -42,6 +45,13 @@ export async function POST(req: Request) {
     const session = await stripe.checkout.sessions.retrieve(session_id, {
       expand: ["payment_intent"],
     });
+
+    if (session.metadata?.userId !== callerId) {
+      return NextResponse.json({ error: "Checkout not found" }, { status: 404 });
+    }
+    if (session.status !== "complete" || !["paid", "no_payment_required"].includes(session.payment_status)) {
+      return NextResponse.json({ error: "Payment is pending" }, { status: 409 });
+    }
 
     const lineItems = await stripe.checkout.sessions.listLineItems(session_id, {
       expand: ["data.price.product"],
@@ -323,13 +333,12 @@ export async function POST(req: Request) {
           ? "Order saved and bag cleared."
           : "Order saved.",
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error("save-order POST error:", error);
 
     return NextResponse.json(
       {
         error: "Failed to save order",
-        details: error?.message || String(error),
       },
       { status: 500 }
     );

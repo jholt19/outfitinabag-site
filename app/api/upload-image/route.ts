@@ -1,3 +1,5 @@
+import { getAdmin } from "@/lib/admin";
+import { isOwnedCloudinaryImage } from "@/lib/image-upload";
 import { NextResponse } from "next/server";
 import { v2 as cloudinary } from "cloudinary";
 
@@ -9,13 +11,15 @@ cloudinary.config({
 });
 
 export async function POST(req: Request) {
+  if (!(await getAdmin())) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+
   try {
     const body = await req.json();
     const imageUrl = String(body.imageUrl || "").trim();
 
-    if (!imageUrl) {
+    if (!isOwnedCloudinaryImage(imageUrl, process.env.CLOUDINARY_CLOUD_NAME)) {
       return NextResponse.json(
-        { error: "Missing image URL" },
+        { error: "Expected an image in the configured Cloudinary account" },
         { status: 400 }
       );
     }
@@ -29,20 +33,8 @@ export async function POST(req: Request) {
       secure_url: uploaded.secure_url,
       public_id: uploaded.public_id,
     });
-  } catch (error: any) {
-    return NextResponse.json(
-      {
-        error: "Upload failed",
-        details: error?.message || String(error),
-        envCheck: {
-          hasCloudinaryUrl: !!process.env.CLOUDINARY_URL,
-          hasCloudName: !!process.env.CLOUDINARY_CLOUD_NAME,
-          hasApiKey: !!process.env.CLOUDINARY_API_KEY,
-          hasApiSecret: !!process.env.CLOUDINARY_API_SECRET,
-          cloudName: process.env.CLOUDINARY_CLOUD_NAME || null,
-        },
-      },
-      { status: 500 }
-    );
+  } catch (error) {
+    console.error("Image upload failed:", error);
+    return NextResponse.json({ error: "Upload failed" }, { status: 500 });
   }
 }

@@ -112,14 +112,15 @@ export default async function VendorConnectPage() {
         </div>
 
         <div className="mt-8 flex flex-wrap gap-3">
-          <Link
-            href={`/api/stripe/connect?vendorId=${vendor.id}`}
+          <form action={`/api/stripe/connect?vendorId=${vendor.id}`} method="POST">
+          <button type="submit" disabled={vendor.status.toLowerCase() !== "approved"}
             className="inline-flex rounded-full bg-black px-6 py-4 text-sm font-semibold text-white transition hover:opacity-90"
           >
             {vendor.stripeAccountId
               ? "Update Stripe Account"
               : "Connect Stripe Account"}
-          </Link>
+          </button>
+          </form>
 
           <Link
             href="/vendor/dashboard"

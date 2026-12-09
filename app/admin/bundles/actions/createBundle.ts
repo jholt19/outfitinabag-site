@@ -1,9 +1,11 @@
 "use server";
 
+import { requireAdmin } from "@/lib/admin";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 
 export async function createBundle(formData: FormData) {
+  await requireAdmin();
   const vendorId = String(formData.get("vendorId") || "");
   const title = String(formData.get("title") || "").trim();
   const occasion = String(formData.get("occasion") || "FORMAL").trim();

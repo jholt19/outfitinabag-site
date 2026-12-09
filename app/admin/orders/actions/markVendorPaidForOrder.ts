@@ -1,9 +1,11 @@
 "use server";
 
+import { requireAdmin } from "@/lib/admin";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 
 export async function markVendorPaidForOrder(formData: FormData) {
+  await requireAdmin();
   const orderId = String(formData.get("orderId") || "");
   const vendorId = String(formData.get("vendorId") || "");
 

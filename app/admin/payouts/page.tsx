@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/lib/admin";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { markVendorPaid } from "./actions/markPaid";
@@ -9,6 +10,7 @@ function fmtCents(cents: number) {
 }
 
 export default async function AdminPayoutsPage() {
+  await requireAdmin();
   const vendors = await prisma.vendor.findMany({
     orderBy: { name: "asc" },
     select: { id: true, name: true, email: true },

@@ -82,29 +82,14 @@ export default async function AccountPage() {
   }
 
   const user = await currentUser();
+  const email = user?.primaryEmailAddress?.emailAddress ?? "";
 
-  const email = user?.emailAddresses?.[0]?.emailAddress ?? "";
-
-  const orders = email
-    ? await prisma.order.findMany({
-        where: {
-          OR: [
-            { email },
-            { clerkUserId: userId },
-          ],
-        },
-
-        include: {
-          items: true,
-        },
-
-        orderBy: {
-          createdAt: "desc",
-        },
-
-        take: 20,
-      })
-    : [];
+  const orders = await prisma.order.findMany({
+    where: { clerkUserId: userId },
+    include: { items: true },
+    orderBy: { createdAt: "desc" },
+    take: 20,
+  });
 
   const savedOutfits = await prisma.savedOutfit.findMany({
     where: {

@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/lib/admin";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { createBundle } from "../actions/createBundle";
@@ -5,6 +6,7 @@ import { createBundle } from "../actions/createBundle";
 export const dynamic = "force-dynamic";
 
 export default async function NewBundlePage() {
+  await requireAdmin();
   const vendors = await prisma.vendor.findMany({ orderBy: { name: "asc" } });
 
   return (

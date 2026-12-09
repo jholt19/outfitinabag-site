@@ -1,9 +1,10 @@
+import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 
 import { prisma } from "@/lib/prisma";
 
 function makeApiKey() {
-  return "vnd_" + Math.random().toString(36).substring(2, 15);
+  return "vnd_" + randomBytes(18).toString("hex");
 }
 
 export async function POST(req: Request) {
@@ -80,19 +81,18 @@ export async function POST(req: Request) {
 
     return NextResponse.json({
       ok: true,
-      vendor,
-      referral,
+      vendorId: vendor.id,
       message: referringVendor
         ? "Vendor application submitted with referral."
         : "Vendor application submitted.",
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error("Vendor apply error:", error);
 
     return NextResponse.json(
       {
         ok: false,
-        error: error?.message || "Vendor application failed.",
+        error: "Vendor application failed.",
       },
       { status: 500 }
     );

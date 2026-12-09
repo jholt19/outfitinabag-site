@@ -1,9 +1,11 @@
 "use server";
 
+import { requireAdmin } from "@/lib/admin";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 
 export async function approveBundle(formData: FormData) {
+  await requireAdmin();
   const id = String(formData.get("bundleId") || "");
   if (!id) return;
 

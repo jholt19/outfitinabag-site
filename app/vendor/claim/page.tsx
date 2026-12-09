@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { auth, currentUser } from "@clerk/nextjs/server";
 
+import { verifiedPrimaryEmail } from "@/lib/authorization";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
@@ -57,7 +58,7 @@ export default async function ClaimVendorPage() {
 
   const user = await currentUser();
 
-  const email = user?.emailAddresses?.[0]?.emailAddress?.toLowerCase() ?? "";
+  const email = verifiedPrimaryEmail(user);
 
   const existingClaim = await prisma.vendor.findFirst({
     where: {
@@ -102,11 +103,9 @@ export default async function ClaimVendorPage() {
     );
   }
 
-  const vendor = await prisma.vendor.findFirst({
-    where: {
-      email,
-    },
-  });
+  const vendor = email ? await prisma.vendor.findFirst({
+    where: { email: { equals: email, mode: "insensitive" } },
+  }) : null;
 
   if (!vendor) {
     return (
@@ -175,14 +174,18 @@ export default async function ClaimVendorPage() {
     );
   }
 
-  const claimedVendor = await prisma.vendor.update({
+  const claim = await prisma.vendor.updateMany({
     where: {
       id: vendor.id,
+      clerkUserId: null,
     },
     data: {
       clerkUserId: userId,
     },
   });
+
+  if (!claim.count) return <p>Vendor account already claimed.</p>;
+  const claimedVendor = vendor;
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-12">

@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { auth, currentUser } from "@clerk/nextjs/server";
+import { ownedOrder } from "@/lib/authorization";
+import { auth } from "@clerk/nextjs/server";
 
 import { prisma } from "@/lib/prisma";
 
@@ -50,16 +51,8 @@ export default async function CustomerOrdersPage() {
     );
   }
 
-  const user = await currentUser();
-  const email = user?.emailAddresses?.[0]?.emailAddress ?? "";
-
   const orders = await prisma.order.findMany({
-    where: {
-      OR: [
-        { clerkUserId: userId },
-        ...(email ? [{ email }] : []),
-      ],
-    },
+    where: ownedOrder(userId),
     orderBy: { createdAt: "desc" },
     include: {
       items: {
@@ -83,7 +76,7 @@ export default async function CustomerOrdersPage() {
         </h1>
 
         <p className="mt-4 max-w-2xl text-base leading-7 text-neutral-600">
-          Purchases connected to {email || "your account"}.
+          Purchases connected to your account.
         </p>
       </section>
 

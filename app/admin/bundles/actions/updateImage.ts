@@ -1,9 +1,11 @@
 "use server";
 
+import { requireAdmin } from "@/lib/admin";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 
 export async function updateBundleImage(formData: FormData) {
+  await requireAdmin();
   const id = String(formData.get("bundleId") || "");
   const image = String(formData.get("image") || "").trim();
 

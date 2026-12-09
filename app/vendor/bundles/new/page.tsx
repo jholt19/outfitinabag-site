@@ -1,16 +1,16 @@
+import { auth } from "@clerk/nextjs/server";
+import { redirect } from "next/navigation";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { vendorCreateBundle } from "../actions/createBundle";
 
 export const dynamic = "force-dynamic";
 
-export default async function VendorNewBundlePage({
-  searchParams,
-}: {
-  searchParams?: { vendorId?: string };
-}) {
-  const vendors = await prisma.vendor.findMany({ orderBy: { name: "asc" } });
-  const preselectedVendorId = searchParams?.vendorId ?? "";
+export default async function VendorNewBundlePage() {
+  const { userId } = await auth();
+  if (!userId) redirect("/account");
+  const vendor = await prisma.vendor.findUnique({ where: { clerkUserId: userId } });
+  if (!vendor) redirect("/vendor/claim");
 
   return (
     <main style={{ padding: 24, maxWidth: 900 }}>
@@ -37,17 +37,13 @@ export default async function VendorNewBundlePage({
         <select
           name="vendorId"
           required
-          defaultValue={preselectedVendorId || ""}
+          defaultValue={vendor.id}
           style={{ padding: 10, borderRadius: 10, border: "1px solid #ddd", width: "100%" }}
         >
           <option value="" disabled>
             Select your vendor…
           </option>
-          {vendors.map((v) => (
-            <option key={v.id} value={v.id}>
-              {v.name}
-            </option>
-          ))}
+          <option value={vendor.id}>{vendor.name}</option>
         </select>
 
         <div style={{ marginTop: 14, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
