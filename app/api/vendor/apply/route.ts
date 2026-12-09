@@ -66,10 +66,8 @@ export async function POST(req: Request) {
       },
     });
 
-    let referral = null;
-
     if (referringVendor) {
-      referral = await prisma.vendorReferral.create({
+      await prisma.vendorReferral.create({
         data: {
           referrerVendorId: referringVendor.id,
           referredVendorId: vendor.id,

@@ -25,13 +25,18 @@ export default async function AdminPayoutsPage() {
       vendorId: true,
       vendorPayoutCents: true,
       payoutStatus: true,
+      order: { select: { financialVersion: true } },
     },
   });
 
   const pendingByVendor = new Map<string, { cents: number; count: number }>();
   const paidByVendor = new Map<string, { cents: number; count: number }>();
 
+  const vendorsWithLegacyPending = new Set<string>();
   for (const it of items) {
+    if (it.payoutStatus !== "PAID" && !it.order.financialVersion) {
+      vendorsWithLegacyPending.add(it.vendorId);
+    }
     const amt = it.vendorPayoutCents ?? 0;
     const map = it.payoutStatus === "PAID" ? paidByVendor : pendingByVendor;
     const cur = map.get(it.vendorId) ?? { cents: 0, count: 0 };
@@ -46,7 +51,7 @@ export default async function AdminPayoutsPage() {
         <div>
           <h1 style={{ margin: 0 }}>Admin • Payouts</h1>
           <p style={{ marginTop: 8, color: "#666" }}>
-            Manual payout dashboard for now. Click <b>Mark Paid</b> after you pay a vendor (Zelle, ACH, etc).
+            Use <b>Mark Paid</b> only for reconciled legacy payments. New orders are tracked separately.
           </p>
         </div>
         <Link href="/admin/dashboard" style={{ fontWeight: 900 }}>
@@ -71,7 +76,7 @@ export default async function AdminPayoutsPage() {
             {vendors.map((v) => {
               const pending = pendingByVendor.get(v.id) ?? { cents: 0, count: 0 };
               const paid = paidByVendor.get(v.id) ?? { cents: 0, count: 0 };
-              const hasPending = pending.cents > 0;
+              const hasPending = vendorsWithLegacyPending.has(v.id);
 
               return (
                 <tr key={v.id}>

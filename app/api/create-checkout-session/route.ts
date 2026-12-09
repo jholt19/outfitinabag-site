@@ -1,6 +1,7 @@
 import Stripe from "stripe";
 import { auth, currentUser } from "@clerk/nextjs/server";
 
+import { merchandiseDiscount, platformCommission } from "@/lib/marketplace-finance";
 import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
@@ -17,35 +18,17 @@ function getBaseUrl() {
   return "http://localhost:3000";
 }
 
-async function createStripeCoupon(
-  stripe: Stripe,
-  promo: {
-    code: string;
-    percentOff: number | null;
-    amountOffCents: number | null;
+export async function POST(req: Request) {
+  if (req.headers.get("sec-fetch-site") === "cross-site") {
+    return Response.json({ error: "Forbidden" }, { status: 403 });
   }
-) {
-  const coupon = await stripe.coupons.create({
-    duration: "once",
-    name: promo.code,
-    ...(promo.percentOff && promo.percentOff > 0
-      ? { percent_off: promo.percentOff }
-      : {
-          amount_off: promo.amountOffCents || 1,
-          currency: "usd",
-        }),
-  });
 
-  return coupon.id;
-}
-
-export async function GET(req: Request) {
   try {
     const key = process.env.STRIPE_SECRET_KEY;
 
     if (!key) {
       return Response.json(
-        { ok: false, error: "Missing STRIPE_SECRET_KEY." },
+        { ok: false, error: "Checkout is unavailable." },
         { status: 500 }
       );
     }
@@ -54,16 +37,16 @@ export async function GET(req: Request) {
       apiVersion: "2026-01-28.clover",
     });
 
-    const url = new URL(req.url);
+    const form = await req.formData();
     const baseUrl = getBaseUrl();
 
-    const bundleId = url.searchParams.get("bundleId");
-    const cartCheckout = url.searchParams.get("cart") === "true";
+    const bundleId = String(form.get("bundleId") || "");
+    const cartCheckout = form.get("cart") === "true";
 
     const promoCodeInput = String(
-      url.searchParams.get("promo") ||
-        url.searchParams.get("promoCode") ||
-        url.searchParams.get("discount") ||
+      form.get("promo") ||
+        form.get("promoCode") ||
+        form.get("discount") ||
         ""
     )
       .trim()
@@ -76,10 +59,6 @@ export async function GET(req: Request) {
     const userEmail = user?.primaryEmailAddress?.emailAddress || undefined;
 
     if (cartCheckout) {
-      if (!userId) {
-        return Response.redirect(`${baseUrl}/account`, 303);
-      }
-
       const cart = await prisma.cart.findUnique({
         where: { userId },
         include: {
@@ -170,7 +149,7 @@ export async function GET(req: Request) {
           );
         }
 
-        if (promo.maxUses && promo.usedCount >= promo.maxUses) {
+        if (promo.maxUses !== null && promo.usedCount >= promo.maxUses) {
           return Response.redirect(`${baseUrl}/bag?promoError=maxUses`, 303);
         }
 
@@ -190,43 +169,37 @@ export async function GET(req: Request) {
         }
       }
 
-      const line_items: Stripe.Checkout.SessionCreateParams.LineItem[] =
-        items.map((item) => ({
-          quantity: item.quantity,
-          price_data: {
-            currency: "usd",
-            unit_amount: item.bundle.price,
-            product_data: {
-              name: item.bundle.title,
-              images:
-                item.bundle.image && item.bundle.image.startsWith("http")
-                  ? [item.bundle.image]
-                  : [],
-              metadata: {
-                bundleId: item.bundle.id,
-                vendorId: item.bundle.vendorId,
-                cartItemId: item.id,
-              },
-            },
+      const eligibleSubtotal = promo?.vendorId
+        ? items.reduce((sum, item) =>
+            sum + (item.bundle.vendorId === promo.vendorId ? item.bundle.price * item.quantity : 0), 0)
+        : subtotal;
+      const discountCents = promo ? merchandiseDiscount(eligibleSubtotal, promo) : 0;
+      const platformFeeCents = platformCommission(subtotal - discountCents);
+      const scopedProductIds: string[] = [];
+      const line_items: Stripe.Checkout.SessionCreateParams.LineItem[] = [];
+
+      for (const item of items) {
+        const product = {
+          name: item.bundle.title,
+          images: item.bundle.image?.startsWith("https://") ? [item.bundle.image] : [],
+          metadata: {
+            bundleId: item.bundle.id,
+            vendorId: item.bundle.vendorId,
+            cartItemId: item.id,
+            cartItemUpdatedAt: item.updatedAt.toISOString(),
           },
-        }));
-
-      let estimatedDiscountAmount = 0;
-
-      if (promo) {
-        if (promo.percentOff && promo.percentOff > 0) {
-          estimatedDiscountAmount = Math.round(
-            subtotal * (promo.percentOff / 100)
-          );
-        } else if (promo.amountOffCents && promo.amountOffCents > 0) {
-          estimatedDiscountAmount = promo.amountOffCents;
+        };
+        const price = { currency: "usd", unit_amount: item.bundle.price };
+        const needsScopedProduct = discountCents > 0 && promo?.vendorId === item.bundle.vendorId &&
+          vendorIds.length > 1;
+        if (needsScopedProduct) {
+          const scoped = await stripe.products.create(product);
+          scopedProductIds.push(scoped.id);
+          line_items.push({ quantity: item.quantity, price_data: { ...price, product: scoped.id } });
+        } else {
+          line_items.push({ quantity: item.quantity, price_data: { ...price, product_data: product } });
         }
-
-        estimatedDiscountAmount = Math.min(estimatedDiscountAmount, subtotal);
       }
-
-      const discountedSubtotal = Math.max(0, subtotal - estimatedDiscountAmount);
-      const platformFeeCents = Math.round(discountedSubtotal * 0.2);
 
       const sessionParams: Stripe.Checkout.SessionCreateParams = {
         mode: "payment",
@@ -239,29 +212,23 @@ export async function GET(req: Request) {
           checkoutType: "cart",
           cartId: cart?.id ?? "",
           userId,
-          vendorIds: vendorIds.join(","),
           promoCode: promo?.code || "",
           promoId: promo?.id || "",
           promoVendorId: promo?.vendorId || "",
-          discountAmount: String(estimatedDiscountAmount),
+          discountAmount: String(discountCents),
           platformFeeCents: String(platformFeeCents),
         },
       };
 
-      if (
-        promo &&
-        ((promo.percentOff && promo.percentOff > 0) ||
-          (promo.amountOffCents && promo.amountOffCents > 0))
-      ) {
-        sessionParams.discounts = [
-          {
-            coupon: await createStripeCoupon(stripe, {
-              code: promo.code,
-              percentOff: promo.percentOff,
-              amountOffCents: promo.amountOffCents,
-            }),
-          },
-        ];
+      if (promo && discountCents > 0) {
+        const coupon = await stripe.coupons.create({
+          duration: "once",
+          name: promo.code,
+          amount_off: discountCents,
+          currency: "usd",
+          ...(scopedProductIds.length ? { applies_to: { products: scopedProductIds } } : {}),
+        });
+        sessionParams.discounts = [{ coupon: coupon.id }];
       }
 
       if (singleVendor?.stripeAccountId) {
@@ -278,7 +245,7 @@ export async function GET(req: Request) {
             promoCode: promo?.code || "",
             promoId: promo?.id || "",
             promoVendorId: promo?.vendorId || "",
-            discountAmount: String(estimatedDiscountAmount),
+            discountAmount: String(discountCents),
             platformFeeCents: String(platformFeeCents),
           },
         };
@@ -344,7 +311,7 @@ export async function GET(req: Request) {
       );
     }
 
-    const platformFeeCents = Math.round(bundle.price * 0.2);
+    const platformFeeCents = platformCommission(bundle.price);
 
     const session = await stripe.checkout.sessions.create({
       mode: "payment",
@@ -377,7 +344,7 @@ export async function GET(req: Request) {
         },
         metadata: {
           checkoutType: "single",
-          userId,
+        userId,
           bundleId: bundle.id,
           vendorId: bundle.vendorId,
           platformFeeCents: String(platformFeeCents),
@@ -385,7 +352,7 @@ export async function GET(req: Request) {
       },
       metadata: {
         checkoutType: "single",
-          userId,
+        userId,
         bundleId: bundle.id,
         vendorId: bundle.vendorId,
         platformFeeCents: String(platformFeeCents),
@@ -412,9 +379,8 @@ export async function GET(req: Request) {
   }
 }
 
-export async function POST() {
-  return Response.json(
-    { ok: false, error: "Use GET checkout link." },
-    { status: 405 }
-  );
+export async function GET(req: Request) {
+  const bundleId = new URL(req.url).searchParams.get("bundleId");
+  const path = bundleId ? `/outfits/${encodeURIComponent(bundleId)}` : "/bag";
+  return Response.redirect(new URL(path, getBaseUrl()), 303);
 }

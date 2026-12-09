@@ -1,6 +1,8 @@
+import type { PromoCode } from "@prisma/client";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 
+import { merchandiseDiscount } from "@/lib/marketplace-finance";
 import { prisma } from "@/lib/prisma";
 import { removeCartItem } from "@/app/cart/actions";
 
@@ -78,7 +80,7 @@ export default async function BagPage({
   ==========================================
   */
 
-  let promo = null;
+  let promo: PromoCode | null = null;
   let discountAmount = 0;
 
   if (promoCode) {
@@ -90,18 +92,21 @@ export default async function BagPage({
     });
 
     if (promo) {
-      if (promo.percentOff && promo.percentOff > 0) {
-        discountAmount = Math.round(
-          subtotal * (promo.percentOff / 100)
-        );
-      } else if (
-        promo.amountOffCents &&
-        promo.amountOffCents > 0
+      const now = new Date();
+      const promoVendorId = promo.vendorId;
+      const eligibleItems = items.filter((item) => !promoVendorId || item.bundle.vendorId === promoVendorId);
+      if (
+        !eligibleItems.length ||
+        (!promo.percentOff && !promo.amountOffCents) ||
+        (promo.maxUses !== null && promo.usedCount >= promo.maxUses) ||
+        (promo.startsAt && promo.startsAt > now) ||
+        (promo.expiresAt && promo.expiresAt < now)
       ) {
-        discountAmount = promo.amountOffCents;
+        promo = null;
+      } else {
+        const eligibleSubtotal = eligibleItems.reduce((sum, item) => sum + item.bundle.price * item.quantity, 0);
+        discountAmount = merchandiseDiscount(eligibleSubtotal, promo);
       }
-
-      discountAmount = Math.min(discountAmount, subtotal);
     }
   }
 
@@ -347,18 +352,12 @@ export default async function BagPage({
           {/* CHECKOUT FORM */}
           <form
             action="/api/create-checkout-session"
-            method="GET"
+            method="POST"
             className="mt-6"
           >
             <input type="hidden" name="cart" value="true" />
 
-            {promo ? (
-  <>
-    <input type="hidden" name="promo" value={promo.code} />
-    <input type="hidden" name="promoCode" value={promo.code} />
-    <input type="hidden" name="discount" value={promo.code} />
-  </>
-) : null}
+            {promo && <input type="hidden" name="promo" value={promo.code} />}
 
             <button
               type="submit"

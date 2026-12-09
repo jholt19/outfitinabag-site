@@ -37,9 +37,10 @@ model Bundle {
 
 model Order {
   id              String   @id @default(cuid())
-  orderNumber     Int?     @unique
+  orderNumber     Int?     @unique @default(dbgenerated("nextval('order_number_seq'::regclass)"))
   stripeSessionId String   @unique
   stripePaymentId String?
+  paymentKey      String?  @unique
   email           String?
   clerkUserId     String?
   amountTotal     Int?
@@ -59,13 +60,26 @@ model Order {
 
   payoutStatus String @default("PENDING")
 
-  gmvCents          Int @default(0)
-  platformFeeCents  Int @default(0)
-  vendorTotalCents  Int @default(0)
-  stripeFeeCents    Int @default(0)
-  netRevenueCents   Int @default(0)
+  gmvCents         Int @default(0)
+  platformFeeCents Int @default(0)
+  vendorTotalCents Int @default(0)
+  stripeFeeCents   Int @default(0)
+  netRevenueCents  Int @default(0)
 
-  items OrderItem[]
+  financialVersion Int?
+  merchandiseCents Int?
+  shippingCents    Int?
+  taxCents         Int?
+  settlementType   String?
+  items            OrderItem[]
+  paymentEvents    PaymentEvent[]
+  transfers        VendorTransfer[]
+  shipments        Shipment[]
+  returnRequests   ReturnRequest[]
+  refunds          OrderRefund[]
+
+  @@index([clerkUserId])
+  @@index([stripePaymentId])
 }
 
 model OrderItem {
@@ -80,9 +94,15 @@ model OrderItem {
   createdAt DateTime @default(now())
 
   vendorId          String
-  vendorPayoutCents Int      @default(0)
-  payoutStatus      String   @default("PENDING")
-  fulfillmentStatus String   @default("PENDING")
+  stripeLineItemId  String?        @unique
+  discountCents     Int?
+  merchandiseCents  Int?
+  commissionCents   Int?
+  shipmentLines     ShipmentLine[]
+  refundLines       RefundLine[]
+  vendorPayoutCents Int            @default(0)
+  payoutStatus      String         @default("PENDING")
+  fulfillmentStatus String         @default("PENDING")
   trackingNumber    String?
   trackingCarrier   String?
   paidAt            DateTime?
@@ -97,19 +117,19 @@ model OrderItem {
 }
 
 model PromoCode {
-  id              String   @id @default(cuid())
-  vendorId        String?
-  code            String   @unique
-  description     String?
-  percentOff      Int?
-  amountOffCents  Int?
-  maxUses         Int?
-  usedCount       Int      @default(0)
-  isActive        Boolean  @default(true)
-  startsAt        DateTime?
-  expiresAt       DateTime?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id             String    @id @default(cuid())
+  vendorId       String?
+  code           String    @unique
+  description    String?
+  percentOff     Int?
+  amountOffCents Int?
+  maxUses        Int?
+  usedCount      Int       @default(0)
+  isActive       Boolean   @default(true)
+  startsAt       DateTime?
+  expiresAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
   vendor Vendor? @relation(fields: [vendorId], references: [id], onDelete: Cascade)
 
@@ -143,6 +163,8 @@ model Vendor {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  transfers         VendorTransfer[]
+  shipments         Shipment[]
   bundles           Bundle[]
   outfits           VendorOutfit[]
   orderItems        OrderItem[]
@@ -274,4 +296,142 @@ enum Occasion {
   FORMAL
   CASUAL
   WEDDING
+}
+
+model PaymentEvent {
+  stripeEventId String   @id
+  type          String
+  objectId      String
+  liveMode      Boolean
+  receivedAt    DateTime @default(now())
+  orderId       String?
+  order         Order?   @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@index([objectId])
+  @@index([orderId])
+}
+
+model VendorTransfer {
+  id               String             @id @default(cuid())
+  orderId          String
+  vendorId         String
+  idempotencyKey   String             @unique
+  stripeTransferId String?            @unique
+  amountCents      Int
+  currency         String
+  status           String             @default("PENDING")
+  eligibleAt       DateTime?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  order            Order              @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  vendor           Vendor             @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  reversals        TransferReversal[]
+
+  @@unique([orderId, vendorId])
+  @@index([status, eligibleAt])
+  @@index([vendorId])
+}
+
+model TransferReversal {
+  id               String         @id @default(cuid())
+  transferId       String
+  refundId         String
+  idempotencyKey   String         @unique
+  stripeReversalId String?        @unique
+  amountCents      Int
+  status           String         @default("PENDING")
+  transfer         VendorTransfer @relation(fields: [transferId], references: [id], onDelete: Restrict)
+  refund           OrderRefund    @relation(fields: [refundId], references: [id], onDelete: Restrict)
+
+  @@unique([transferId, refundId])
+  @@index([refundId])
+}
+
+model Shipment {
+  id             String         @id @default(cuid())
+  orderId        String
+  vendorId       String
+  status         String         @default("PENDING")
+  carrier        String?
+  trackingNumber String?
+  shippedAt      DateTime?
+  deliveredAt    DateTime?
+  createdAt      DateTime       @default(now())
+  order          Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  vendor         Vendor         @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  lines          ShipmentLine[]
+
+  @@index([orderId, vendorId])
+  @@index([vendorId])
+}
+
+model ShipmentLine {
+  shipmentId  String
+  orderItemId String
+  quantity    Int
+  shipment    Shipment     @relation(fields: [shipmentId], references: [id], onDelete: Restrict)
+  orderItem   OrderItem    @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  returnLines ReturnLine[]
+
+  @@id([shipmentId, orderItemId])
+  @@index([orderItemId])
+}
+
+model ReturnRequest {
+  id          String        @id @default(cuid())
+  orderId     String
+  status      String        @default("REQUESTED")
+  requestedAt DateTime      @default(now())
+  order       Order         @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  lines       ReturnLine[]
+  refunds     OrderRefund[]
+
+  @@index([orderId])
+}
+
+model ReturnLine {
+  returnRequestId String
+  shipmentId      String
+  orderItemId     String
+  quantity        Int
+  request         ReturnRequest @relation(fields: [returnRequestId], references: [id], onDelete: Restrict)
+  shipmentLine    ShipmentLine  @relation(fields: [shipmentId, orderItemId], references: [shipmentId, orderItemId], onDelete: Restrict)
+
+  @@id([returnRequestId, shipmentId, orderItemId])
+  @@index([shipmentId, orderItemId])
+}
+
+model OrderRefund {
+  id               String             @id @default(cuid())
+  orderId          String
+  returnRequestId  String?
+  idempotencyKey   String             @unique
+  stripeRefundId   String?            @unique
+  merchandiseCents Int
+  commissionCents  Int
+  shippingCents    Int
+  taxCents         Int
+  currency         String
+  status           String             @default("PENDING")
+  createdAt        DateTime           @default(now())
+  order            Order              @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  request          ReturnRequest?     @relation(fields: [returnRequestId], references: [id], onDelete: Restrict)
+  lines            RefundLine[]
+  reversals        TransferReversal[]
+
+  @@index([orderId])
+  @@index([returnRequestId])
+}
+
+model RefundLine {
+  refundId         String
+  orderItemId      String
+  quantity         Int
+  merchandiseCents Int
+  commissionCents  Int
+  refund           OrderRefund @relation(fields: [refundId], references: [id], onDelete: Restrict)
+  orderItem        OrderItem   @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+
+  @@id([refundId, orderItemId])
+  @@index([orderItemId])
 }

@@ -13,17 +13,20 @@ export async function markVendorPaidForOrder(formData: FormData) {
     throw new Error("Missing orderId or vendorId");
   }
 
-  await prisma.orderItem.updateMany({
+  const changed = await prisma.orderItem.updateMany({
     where: {
       orderId,
       vendorId,
       payoutStatus: "PENDING",
+      order: { status: "paid", financialVersion: null },
     },
     data: {
       payoutStatus: "PAID",
       paidAt: new Date(),
     },
   });
+
+  if (!changed.count) return;
 
   const remainingPendingItems = await prisma.orderItem.count({
     where: {

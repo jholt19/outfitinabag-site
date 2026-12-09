@@ -138,7 +138,7 @@ export default async function AdminOrderDetailPage({
                   <td style={{ padding: 12 }}>{fmtCents(v.paid)}</td>
                   <td style={{ padding: 12, fontWeight: 900 }}>{fmtCents(v.total)}</td>
                   <td style={{ padding: 12 }}>
-                    {v.pending > 0 ? (
+                    {v.pending > 0 && !order.financialVersion && order.status === "paid" ? (
                       <form action={markVendorPaidForOrder}>
                         <input type="hidden" name="orderId" value={order.id} />
                         <input type="hidden" name="vendorId" value={v.vendorId} />

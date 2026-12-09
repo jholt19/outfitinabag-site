@@ -25,6 +25,10 @@ type OrderRow = {
   amountTotal: number | null;
   gmvCents: number | null;
   email: string | null;
+  financialVersion: number | null;
+  merchandiseCents: number | null;
+  platformFeeCents: number;
+  netRevenueCents: number;
   items: { unitPrice: number | null; quantity: number }[];
 };
 
@@ -38,15 +42,16 @@ function compute(rows: OrderRow[], TAKE_RATE: number) {
 
   for (const o of rows) {
     const gmvCents =
+      o.merchandiseCents ??
       o.amountTotal ??
       o.gmvCents ??
       orderItemsTotalCents(o.items ?? []);
 
     gmv += gmvCents;
 
-    const platformCents = Math.round(gmvCents * TAKE_RATE);
+    const platformCents = o.financialVersion ? o.platformFeeCents : Math.round(gmvCents * TAKE_RATE);
     platform += platformCents;
-    net += platformCents;
+    net += o.financialVersion ? o.netRevenueCents : platformCents;
 
     for (const it of o.items ?? []) {
       bundlesSold += it.quantity ?? 0;
@@ -84,6 +89,10 @@ export default async function AdminMetricsPage() {
     amountTotal: true,
     gmvCents: true,
     email: true,
+    financialVersion: true,
+    merchandiseCents: true,
+    platformFeeCents: true,
+    netRevenueCents: true,
     items: { select: { unitPrice: true, quantity: true } },
   } as const;
 
@@ -93,9 +102,9 @@ export default async function AdminMetricsPage() {
     prisma.order.findMany({ where: { ...wherePaid, createdAt: { gte: since30 } }, select, orderBy: { createdAt: "desc" } }),
   ]);
 
-  const all = compute(ordersAll as any, TAKE_RATE);
-  const d7 = compute(orders7 as any, TAKE_RATE);
-  const d30 = compute(orders30 as any, TAKE_RATE);
+  const all = compute(ordersAll, TAKE_RATE);
+  const d7 = compute(orders7, TAKE_RATE);
+  const d30 = compute(orders30, TAKE_RATE);
 
   // ✅ Vendor owed/paid (paid orders only)
   const payoutItems = await prisma.orderItem.findMany({

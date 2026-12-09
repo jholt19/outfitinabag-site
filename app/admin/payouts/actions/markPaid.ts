@@ -15,7 +15,7 @@ export async function markVendorPaid(formData: FormData) {
     where: {
       vendorId,
       payoutStatus: { not: "PAID" },
-      order: { is: { status: "paid" } },
+      order: { is: { status: "paid", financialVersion: null } },
     },
     data: {
       payoutStatus: "PAID",

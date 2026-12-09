@@ -28,7 +28,6 @@ function SuccessInner() {
           },
           body: JSON.stringify({
             session_id: sessionId,
-            clear_cart: true,
           }),
         });
 
@@ -36,15 +35,15 @@ function SuccessInner() {
 
         if (!response.ok) {
           setStatus("failed");
-          setMsg(data?.details || data?.error || "Order save failed.");
+          setMsg(data?.error || "Order save failed.");
           return;
         }
 
         setStatus("saved");
         setMsg(data?.message || "Your order has been confirmed.");
-      } catch (error: any) {
+      } catch {
         setStatus("failed");
-        setMsg(error?.message || "Order save failed.");
+        setMsg("Unable to confirm the order. Please check your account shortly.");
       }
     }
 
@@ -131,7 +130,7 @@ function SuccessInner() {
             </div>
 
             <div className="rounded-2xl border border-black/10 bg-[#f7f5f2] p-4 text-sm text-neutral-700">
-              Your shopping bag should now be empty after checkout.
+              Items purchased from an unchanged bag are removed automatically.
             </div>
           </div>
 

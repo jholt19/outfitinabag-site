@@ -190,7 +190,7 @@ export async function POST(req: Request) {
           </div>
         `,
       });
-
+      if (result.error) console.error("Shipment email provider rejected the message", result.error.name);
     }
 
     return NextResponse.redirect(

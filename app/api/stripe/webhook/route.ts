@@ -1,6 +1,6 @@
-
 import { NextResponse } from "next/server";
 import Stripe from "stripe";
+import { finalizeOrder, isFulfillable, recordPaymentEvent } from "@/lib/finalize-order";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -50,55 +50,35 @@ export async function POST(req: Request) {
     );
   }
 
-  switch (event.type) {
-    case "checkout.session.completed": {
-      const session = event.data.object as Stripe.Checkout.Session;
+  try {
+    if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
+      const reference = {
+        stripeEventId: event.id,
+        type: event.type,
+        objectId: event.data.object.id,
+        liveMode: event.livemode,
+      };
 
-      console.log("Stripe checkout completed:", {
-        sessionId: session.id,
-        paymentStatus: session.payment_status,
+      const checkout = event.data.object;
+      if (isFulfillable(checkout)) {
+        const session = await stripe.checkout.sessions.retrieve(checkout.id, {
+          expand: ["payment_intent"],
+        });
+        await finalizeOrder(stripe, session, reference);
+      } else {
+        await recordPaymentEvent(reference);
+      }
+    } else if (event.type === "checkout.session.async_payment_failed" || event.type === "charge.refunded") {
+      await recordPaymentEvent({
+        stripeEventId: event.id,
+        type: event.type,
+        objectId: event.data.object.id,
+        liveMode: event.livemode,
       });
-
-      // Order creation will be connected here after
-      // we safely coordinate with the existing save-order route.
-      break;
     }
-
-    case "checkout.session.async_payment_succeeded": {
-      const session = event.data.object as Stripe.Checkout.Session;
-
-      console.log("Stripe asynchronous payment succeeded:", {
-        sessionId: session.id,
-      });
-
-      break;
-    }
-
-    case "checkout.session.async_payment_failed": {
-      const session = event.data.object as Stripe.Checkout.Session;
-
-      console.log("Stripe asynchronous payment failed:", {
-        sessionId: session.id,
-      });
-
-      break;
-    }
-
-    case "charge.refunded": {
-      const charge = event.data.object as Stripe.Charge;
-
-      console.log("Stripe charge refund updated:", {
-        chargeId: charge.id,
-        refunded: charge.refunded,
-      });
-
-      // Refund reconciliation will be implemented later.
-      break;
-    }
-
-    default:
-      console.log("Stripe event received:", event.type);
+    return NextResponse.json({ received: true });
+  } catch (error) {
+    console.error("Stripe event processing failed:", { eventId: event.id, error });
+    return NextResponse.json({ error: "Webhook processing failed" }, { status: 500 });
   }
-
-  return NextResponse.json({ received: true });
 }
