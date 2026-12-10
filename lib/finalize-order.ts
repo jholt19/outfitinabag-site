@@ -210,6 +210,7 @@ export async function finalizeOrder(
             checkoutHoldId: hold?.id,
             shippingAddressEncrypted,
             financialVersion: 1,
+          riskPolicy: snapshot?.riskPolicy,
             settlementType,
             status: "paid",
             promoCode: session.metadata?.promoCode || null,

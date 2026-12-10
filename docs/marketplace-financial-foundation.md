@@ -30,7 +30,7 @@ The integration test leaves synthetic rows in the disposable database, so discar
 
 - Confirm the Stripe Connect charge model, countries, and seller eligibility. Current checkout keeps the existing distinction between destination and platform charges.
 - Approve transfer release timing, treatment of processing fees and shipping proceeds, and handling for disputes or an insufficient vendor balance. Pending transfer records leave eligibility unset.
-- Approve shipping carriers and rates, how delivery is verified, and who can confirm delivery in exceptional cases. Apply the 30-day return request window to each shipment's recorded delivery.
+- Approve shipping carriers and rates, how delivery is verified, and who can confirm delivery in exceptional cases. Apply the 14-day return request window for future purchases to each shipment's recorded delivery.
 - Decide whether shipping and tax are refunded, who pays return postage, and how approved inspections or exceptions are handled.
 - Confirm whether historic guest orders should be linked after independent ownership verification. Account order screens now require the stored Clerk ID.
 - Implement pre-payment stock reservations and atomic promo usage before opening paid checkout. A second payment for depleted stock currently fails finalization and needs an operational refund or resolution. Unique order and transfer records do not prevent two separately created Checkout Sessions from both being paid.

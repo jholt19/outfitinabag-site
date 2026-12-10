@@ -223,3 +223,69 @@ test("release waits for full delivery and the configured delay", options, async 
   assert.equal(await processVendorTransfer(stripe, row.id, deliveryPolicy, new Date(deliveredAt.getTime() + 121 * 60_000)), "transferred");
   assert.equal(sends.length, 1);
 });
+
+test("new terms require carrier verification, hold open returns, and honor the global and vendor stop", options, async () => {
+  const { order, stripe, sends } = await fixture([4000]);
+  const row = order.transfers[0];
+  const item = order.items[0];
+  const deliveredAt = new Date();
+  await prisma.order.update({ where: { id: order.id }, data: {
+    riskPolicy: { version: 1, returnDays: 14, returnShipDays: 7, settlementDays: 15, reserveBps: 1000, reserveDays: 90, reserveEnabled: false },
+  } });
+  const shipment = await prisma.shipment.create({ data: {
+    orderId: order.id, vendorId: item.vendorId, status: "DELIVERED", deliveredAt,
+    lines: { create: { orderItemId: item.id, quantity: item.quantity } },
+  } });
+  const release = new Date(deliveredAt);
+  release.setUTCDate(release.getUTCDate() + 15);
+  release.setUTCHours(0, 0, 0, 0);
+  const later = (minutes) => new Date(release.getTime() + minutes * 60_000);
+  assert.equal(await processVendorTransfer(stripe, row.id, policy, release), "blocked");
+  await prisma.shipment.update({ where: { id: shipment.id }, data: { carrierVerifiedAt: deliveredAt } });
+  const request = await prisma.returnRequest.create({ data: {
+    orderId: order.id, lines: { create: { shipmentId: shipment.id, orderItemId: item.id, quantity: 1 } },
+  } });
+  assert.equal(await processVendorTransfer(stripe, row.id, policy, later(16)), "blocked");
+  assert.equal((await prisma.vendorTransfer.findUnique({ where: { id: row.id } })).lastErrorCode, "OPEN_RETURN");
+  await prisma.returnRequest.update({ where: { id: request.id }, data: { status: "CLOSED" } });
+  await prisma.vendor.update({ where: { id: item.vendorId }, data: { settlementSuspended: true } });
+  assert.equal(await processVendorTransfer(stripe, row.id, policy, later(32)), "blocked");
+  await prisma.vendor.update({ where: { id: item.vendorId }, data: { settlementSuspended: false } });
+  await prisma.financialControl.upsert({
+    where: { id: "marketplace" }, create: { id: "marketplace", transfersSuspended: true }, update: { transfersSuspended: true },
+  });
+  try {
+    assert.equal(await processVendorTransfer(stripe, row.id, policy, later(38)), "blocked");
+    assert.equal(sends.length, 0);
+  } finally {
+    await prisma.financialControl.update({ where: { id: "marketplace" }, data: { transfersSuspended: false } });
+  }
+  assert.equal(await processVendorTransfer(stripe, row.id, policy, later(44)), "transferred");
+  assert.equal(sends.length, 1);
+});
+
+test("last-day shipment return reserves the quantity and approval gives seven calendar days", options, async () => {
+  const { requestShipmentReturn, approveShipmentReturn } = await import("../lib/return-foundation.ts");
+  const { order } = await fixture([4000]);
+  const item = order.items[0];
+  const buyer = crypto.randomUUID();
+  await prisma.order.update({ where: { id: order.id }, data: {
+    clerkUserId: buyer,
+    riskPolicy: { version: 1, returnDays: 14, returnShipDays: 7, settlementDays: 15, reserveBps: 1000, reserveDays: 90, reserveEnabled: false },
+  } });
+  const deliveredAt = new Date("2026-12-01T18:00:00Z");
+  const shipment = await prisma.shipment.create({ data: {
+    orderId: order.id, vendorId: item.vendorId, status: "DELIVERED", deliveredAt, carrierVerifiedAt: deliveredAt,
+    lines: { create: { orderItemId: item.id, quantity: 1 } },
+  } });
+  const input = { userId: buyer, shipmentId: shipment.id, orderItemId: item.id, quantity: 1, reason: "SIZING",
+    now: new Date("2026-12-15T23:59:59.999Z") };
+  await assert.rejects(requestShipmentReturn({ ...input, userId: "wrong" }), /not found/);
+  await assert.rejects(requestShipmentReturn({ ...input, now: new Date("2026-12-16T00:00:00Z") }), /eligibility/);
+  const concurrent = await Promise.allSettled([requestShipmentReturn(input), requestShipmentReturn(input)]);
+  const [request] = concurrent.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+  assert.equal(concurrent.filter((result) => result.status === "fulfilled").length, 1);
+  await approveShipmentReturn(request.id, "sandbox-admin", new Date("2026-12-16T18:00:00Z"));
+  const approved = await prisma.returnRequest.findUniqueOrThrow({ where: { id: request.id } });
+  assert.equal(approved.shipBy.toISOString(), "2026-12-24T00:00:00.000Z");
+});

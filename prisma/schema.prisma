@@ -37,6 +37,7 @@ model Bundle {
 }
 
 model Order {
+  riskPolicy               Json?
   settlementRisk           String?
   stripeRefundedCents      Int              @default(0)
   disputes                 PaymentDispute[]
@@ -150,6 +151,10 @@ model PromoCode {
 }
 
 model Vendor {
+  settlementSuspended         Boolean   @default(false)
+  riskTier                    String    @default("STANDARD")
+  proposedReserveBps          Int?
+  salesLimitCents             Int?
   stripeTransfersActive       Boolean   @default(false)
   stripeCapabilitiesCheckedAt DateTime?
   stripeOnboardingStartedAt   DateTime?
@@ -377,18 +382,20 @@ model TransferReversal {
 }
 
 model Shipment {
-  id             String         @id @default(cuid())
-  orderId        String
-  vendorId       String
-  status         String         @default("PENDING")
-  carrier        String?
-  trackingNumber String?
-  shippedAt      DateTime?
-  deliveredAt    DateTime?
-  createdAt      DateTime       @default(now())
-  order          Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  vendor         Vendor         @relation(fields: [vendorId], references: [id], onDelete: Restrict)
-  lines          ShipmentLine[]
+  carrierVerifiedAt DateTime?
+  carrierEvidence   String?
+  id                String         @id @default(cuid())
+  orderId           String
+  vendorId          String
+  status            String         @default("PENDING")
+  carrier           String?
+  trackingNumber    String?
+  shippedAt         DateTime?
+  deliveredAt       DateTime?
+  createdAt         DateTime       @default(now())
+  order             Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  vendor            Vendor         @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  lines             ShipmentLine[]
 
   @@index([orderId, vendorId])
   @@index([vendorId])
@@ -407,6 +414,9 @@ model ShipmentLine {
 }
 
 model ReturnRequest {
+  approvedAt  DateTime?
+  shipBy      DateTime?
+  reason      String?
   id          String        @id @default(cuid())
   orderId     String
   status      String        @default("REQUESTED")
@@ -468,15 +478,16 @@ model RefundLine {
 }
 
 model CheckoutHold {
+  vendorExposure  CheckoutVendorExposure[]
   lastCheckedAt   DateTime?
-  id              String    @id @default(cuid())
+  id              String                   @id @default(cuid())
   userId          String
-  activeUserId    String?   @unique
-  status          String    @default("HELD")
-  stripeSessionId String?   @unique
+  activeUserId    String?                  @unique
+  status          String                   @default("HELD")
+  stripeSessionId String?                  @unique
   stripeCreateAt  DateTime?
   expiresAt       DateTime
-  createdAt       DateTime  @default(now())
+  createdAt       DateTime                 @default(now())
   snapshot        Json
 
   @@index([status, expiresAt])
@@ -493,4 +504,49 @@ model PaymentDispute {
   order           Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
 
   @@index([orderId, status])
+}
+
+model FinancialControl {
+  id                 String  @id
+  transfersSuspended Boolean @default(false)
+  returnDays         Int     @default(14)
+  returnShipDays     Int     @default(7)
+  settlementDays     Int     @default(15)
+  reserveBps         Int     @default(1000)
+  reserveDays        Int     @default(90)
+}
+
+model FinancialAudit {
+  id        String   @id @default(cuid())
+  actorId   String
+  kind      String
+  subjectId String
+  detail    Json
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model VendorReserve {
+  id          String    @id @default(cuid())
+  payableId   String    @unique
+  vendorId    String
+  amountCents Int
+  currency    String
+  releaseAt   DateTime
+  releasedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([vendorId, releaseAt])
+}
+
+model CheckoutVendorExposure {
+  holdId     String
+  vendorId   String
+  grossCents Int
+  createdAt  DateTime     @default(now())
+  hold       CheckoutHold @relation(fields: [holdId], references: [id], onDelete: Restrict)
+
+  @@id([holdId, vendorId])
+  @@index([vendorId, createdAt])
 }

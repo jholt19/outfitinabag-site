@@ -1,3 +1,5 @@
+import { prisma } from "@/lib/prisma";
+import { stripeId } from "@/lib/vendor-settlement";
 import { NextResponse } from "next/server";
 import { reconcileCharge, reconcileDispute, reconcileRefund, reconcileTransfer } from "@/lib/settlement-adjustments";
 import type Stripe from "stripe";
@@ -117,6 +119,22 @@ export async function POST(req: Request) {
       await recordPaymentEvent({
         stripeEventId: event.id, type: event.type, objectId: event.data.object.id, liveMode: false,
       });
+    }
+    if (event.type === "review.opened" || event.type === "review.closed") {
+      const review = event.data.object;
+      const chargeId = stripeId(review.charge);
+      const paymentId = stripeId(review.payment_intent) ??
+        (chargeId ? stripeId((await stripe.charges.retrieve(chargeId)).payment_intent) : null);
+      const order = paymentId
+        ? await prisma.order.findFirst({ where: { stripePaymentId: paymentId }, select: { id: true } })
+        : null;
+      if (order) await prisma.order.updateMany({
+        where: { id: order.id, settlementRisk: null },
+        data: { settlementRisk: "FRAUD_REVIEW" },
+      });
+      await recordPaymentEvent({
+        stripeEventId: event.id, type: event.type, objectId: review.id, liveMode: false,
+      }, order?.id);
     }
     return NextResponse.json({ received: true });
   } catch {

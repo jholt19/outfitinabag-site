@@ -1,6 +1,7 @@
 import { Prisma, type CheckoutHold } from "@prisma/client";
 import type Stripe from "stripe";
 import { prisma } from "@/lib/prisma";
+import { purchasePolicy, type PurchaseRiskPolicy } from "@/lib/financial-policy";
 import { merchandiseDiscount } from "@/lib/marketplace-finance";
 
 type CheckoutLine = {
@@ -15,6 +16,8 @@ type CheckoutLine = {
 };
 
 type Snapshot = {
+  riskPolicy?: PurchaseRiskPolicy;
+  requestThreeDSecure?: "automatic" | "any";
   lines: CheckoutLine[];
   cartId?: string;
   email?: string;
@@ -44,6 +47,7 @@ export async function reserveCheckout(input: {
   const existing = await active();
   if (existing) return existing;
 
+  const riskPolicy = await purchasePolicy();
   try {
     return await prisma.$transaction(async (tx) => {
       const cart = input.bundleId ? null : await tx.cart.findUnique({
@@ -79,6 +83,8 @@ export async function reserveCheckout(input: {
           expiresAt: new Date(now.getTime() + 45 * 60_000),
           snapshot: {
             lines,
+            riskPolicy,
+            requestThreeDSecure: process.env.MARKETPLACE_RADAR_3DS === "any" ? "any" : "automatic",
             ...(cart ? { cartId: cart.id } : {}),
             ...(input.email ? { email: input.email } : {}),
             baseUrl: input.baseUrl,
@@ -88,6 +94,27 @@ export async function reserveCheckout(input: {
           },
         },
       });
+
+      const vendorGross = new Map<string, number>();
+      for (const line of lines) {
+        vendorGross.set(line.vendorId, (vendorGross.get(line.vendorId) ?? 0) + line.price * line.quantity);
+      }
+      for (const vendorId of [...vendorGross.keys()].sort()) {
+        await tx.$queryRaw`SELECT id FROM "Vendor" WHERE id = ${vendorId} FOR UPDATE`;
+        const vendor = await tx.vendor.findUniqueOrThrow({ where: { id: vendorId }, select: { salesLimitCents: true } });
+        const grossCents = vendorGross.get(vendorId)!;
+        if (vendor.salesLimitCents !== null) {
+          const exposure = await tx.checkoutVendorExposure.aggregate({
+            where: { vendorId, createdAt: { gte: new Date(now.getTime() - 24 * 60 * 60_000) },
+              hold: { status: { in: ["HELD", "CONSUMED"] } } },
+            _sum: { grossCents: true },
+          });
+          if ((exposure._sum.grossCents ?? 0) + grossCents > vendor.salesLimitCents) {
+            throw new CheckoutUnavailable("A vendor has reached its sales limit.");
+          }
+        }
+        await tx.checkoutVendorExposure.create({ data: { holdId: hold.id, vendorId, grossCents } });
+      }
 
       if (promo) {
         const count = await tx.$executeRaw`
@@ -128,7 +155,7 @@ export async function createHeldSession(stripe: Stripe, hold: CheckoutHold) {
   if (hold.expiresAt.getTime() - Date.now() < 32 * 60_000) {
     throw new CheckoutUnavailable("This checkout is closing. Please retry after it expires.");
   }
-  const { lines, cartId, promo, email, baseUrl, countries, shippingRates } = checkoutSnapshot(hold);
+  const { lines, cartId, promo, email, baseUrl, countries, shippingRates, requestThreeDSecure } = checkoutSnapshot(hold);
   const scoped = promo?.vendorId && lines.some((line) => line.vendorId !== promo.vendorId);
   const products: string[] = [];
   const line_items: Stripe.Checkout.SessionCreateParams.LineItem[] = [];
@@ -166,6 +193,7 @@ export async function createHeldSession(stripe: Stripe, hold: CheckoutHold) {
   const session = await stripe.checkout.sessions.create({
     mode: "payment",
     payment_method_types: ["card"],
+    ...(requestThreeDSecure ? { payment_method_options: { card: { request_three_d_secure: requestThreeDSecure } } } : {}),
     customer_email: email,
     expires_at: Math.floor(hold.expiresAt.getTime() / 1000),
     shipping_address_collection: { allowed_countries: countries },

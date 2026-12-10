@@ -65,6 +65,7 @@ export default async function SettlementAdmin({ searchParams }: {
   return (
     <main className="mx-auto max-w-5xl space-y-8 px-4 py-10">
       <Link href="/admin/payouts" className="underline">Back to payouts</Link>
+      <Link href="/admin/payouts/protection" className="ml-4 underline">Financial protection</Link>
       <h1 className="text-3xl font-semibold">Settlement review</h1>
       <section className="space-y-3 rounded-2xl border border-black/10 p-5">
         <h2 className="text-xl font-semibold">Transfer exceptions</h2>

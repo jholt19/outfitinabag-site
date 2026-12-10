@@ -1,6 +1,8 @@
 import { auth, currentUser } from "@clerk/nextjs/server";
 import type Stripe from "stripe";
-import { CheckoutUnavailable, createHeldSession, reserveCheckout } from "@/lib/checkout-holds";
+import { checkoutSnapshot, CheckoutUnavailable, createHeldSession, reserveCheckout } from "@/lib/checkout-holds";
+import { refreshConnectCapabilities } from "@/lib/connect-capabilities";
+import { prisma } from "@/lib/prisma";
 import { checkoutSandbox } from "@/lib/checkout-sandbox";
 import { reconcileCheckout } from "@/lib/reconcile-checkout";
 import { shippingEncryptionReady } from "@/lib/shipping-address";
@@ -48,6 +50,18 @@ export async function POST(req: Request) {
     let hold = await reserveCheckout(input);
     if (hold.expiresAt <= new Date() && await reconcileCheckout(stripe, hold.id) === "released") {
       hold = await reserveCheckout(input);
+    }
+    if (!hold.stripeCreateAt) {
+      const vendorIds = [...new Set(checkoutSnapshot(hold).lines.map((line) => line.vendorId))];
+      const vendors = await prisma.vendor.findMany({ where: { id: { in: vendorIds } } });
+      if (vendors.length !== vendorIds.length) throw new CheckoutUnavailable("A vendor is unavailable.");
+      for (const vendor of vendors) {
+        if (vendor.status.toLowerCase() !== "approved" || vendor.riskTier === "RESTRICTED" || !vendor.stripeAccountId) {
+          throw new CheckoutUnavailable("A vendor cannot accept payments.");
+        }
+        const account = await refreshConnectCapabilities(stripe, vendor.stripeAccountId);
+        if (account.capabilities?.transfers !== "active") throw new CheckoutUnavailable("A vendor cannot accept payments.");
+      }
     }
     const session = await createHeldSession(stripe, hold);
     if (session.status === "complete") {

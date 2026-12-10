@@ -210,3 +210,17 @@ test("a late payment against a released hold is recorded once for review", setti
   assert.equal(stock.stock, 1);
   assert.equal(stock.reservedStock, 1);
 });
+
+test("concurrent checkouts cannot exceed a vendor's rolling gross sales cap", settings, async () => {
+  const product = await bundle(3);
+  await prisma.vendor.update({ where: { id: product.vendorId }, data: { salesLimitCents: 5000 } });
+  const attempts = await Promise.allSettled([
+    reserveCheckout(input(product.id)),
+    reserveCheckout(input(product.id)),
+  ]);
+  const [winner] = attempts.flatMap((entry) => entry.status === "fulfilled" ? [entry.value] : []);
+  assert.equal(attempts.filter((entry) => entry.status === "fulfilled").length, 1);
+  assert.equal((await prisma.bundle.findUnique({ where: { id: product.id } })).reservedStock, 1);
+  await releaseCheckout(winner.id, `cs_cap_${winner.id}`);
+  assert.ok(await reserveCheckout(input(product.id)));
+});
