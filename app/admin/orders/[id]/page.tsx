@@ -206,7 +206,15 @@ export default async function AdminOrderDetailPage({
             <tbody>
               {order.items.map((it) => (
                 <tr key={it.id} style={{ borderTop: "1px solid #f1f1f1" }}>
-                  <td style={{ padding: 12, fontWeight: 900 }}>{it.bundle?.title ?? it.title}</td>
+                  <td style={{ padding: 12, fontWeight: 900 }}>
+                    {it.bundle?.title ?? it.title}
+                    {order.checkoutHoldId && order.status === "paid" && (
+                      <Link className="block text-xs font-normal underline"
+                        href={`/admin/payouts/settlement?order=${encodeURIComponent(order.id)}&item=${encodeURIComponent(it.id)}`}>
+                        Stage merchandise refund
+                      </Link>
+                    )}
+                  </td>
                   <td style={{ padding: 12 }}>{it.vendor?.name ?? "—"}</td>
                   <td style={{ padding: 12 }}>{it.quantity}</td>
                   <td style={{ padding: 12 }}>{fmtCents(it.unitPrice)}</td>

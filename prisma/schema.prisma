@@ -37,23 +37,26 @@ model Bundle {
 }
 
 model Order {
-  checkoutHoldId           String?   @unique
+  settlementRisk           String?
+  stripeRefundedCents      Int              @default(0)
+  disputes                 PaymentDispute[]
+  checkoutHoldId           String?          @unique
   shippingAddressEncrypted String?
   exceptionCode            String?
   exceptionResolvedAt      DateTime?
   confirmationClaimedAt    DateTime?
   confirmationSentAt       DateTime?
-  id                       String    @id @default(cuid())
-  orderNumber              Int?      @unique @default(dbgenerated("nextval('order_number_seq'::regclass)"))
-  stripeSessionId          String    @unique
+  id                       String           @id @default(cuid())
+  orderNumber              Int?             @unique @default(dbgenerated("nextval('order_number_seq'::regclass)"))
+  stripeSessionId          String           @unique
   stripePaymentId          String?
-  paymentKey               String?   @unique
+  paymentKey               String?          @unique
   email                    String?
   clerkUserId              String?
   amountTotal              Int?
   currency                 String?
   status                   String?
-  createdAt                DateTime  @default(now())
+  createdAt                DateTime         @default(now())
 
   promoCode     String?
   discountCents Int     @default(0)
@@ -147,12 +150,15 @@ model PromoCode {
 }
 
 model Vendor {
-  id         String  @id @default(cuid())
-  name       String
-  email      String  @unique
-  status     String  @default("pending")
-  isFeatured Boolean @default(false)
-  apiKey     String? @unique
+  stripeTransfersActive       Boolean   @default(false)
+  stripeCapabilitiesCheckedAt DateTime?
+  stripeOnboardingStartedAt   DateTime?
+  id                          String    @id @default(cuid())
+  name                        String
+  email                       String    @unique
+  status                      String    @default("pending")
+  isFeatured                  Boolean   @default(false)
+  apiKey                      String?   @unique
 
   logo        String?
   bannerImage String?
@@ -320,23 +326,38 @@ model PaymentEvent {
 }
 
 model VendorTransfer {
-  id               String             @id @default(cuid())
-  orderId          String
-  vendorId         String
-  idempotencyKey   String             @unique
-  stripeTransferId String?            @unique
-  amountCents      Int
-  currency         String
-  status           String             @default("PENDING")
-  eligibleAt       DateTime?
-  createdAt        DateTime           @default(now())
-  updatedAt        DateTime           @updatedAt
-  order            Order              @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  vendor           Vendor             @relation(fields: [vendorId], references: [id], onDelete: Restrict)
-  reversals        TransferReversal[]
+  lastReconciledAt     DateTime?
+  sourceChargeId       String?
+  destinationAccountId String?
+  transferGroup        String?
+  transferAmountCents  Int?
+  reversedCents        Int                @default(0)
+  attempts             Int                @default(0)
+  requestGeneration    Int                @default(0)
+  firstSentAt          DateTime?
+  nextAttemptAt        DateTime?
+  leaseToken           String?
+  leaseUntil           DateTime?
+  lastErrorCode        String?
+  settledAt            DateTime?
+  id                   String             @id @default(cuid())
+  orderId              String
+  vendorId             String
+  idempotencyKey       String             @unique
+  stripeTransferId     String?            @unique
+  amountCents          Int
+  currency             String
+  status               String             @default("PENDING")
+  eligibleAt           DateTime?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+  order                Order              @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  vendor               Vendor             @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  reversals            TransferReversal[]
 
   @@unique([orderId, vendorId])
   @@index([status, eligibleAt])
+  @@index([nextAttemptAt])
   @@index([vendorId])
 }
 
@@ -410,6 +431,8 @@ model ReturnLine {
 }
 
 model OrderRefund {
+  approvalActorId  String?
+  approvedAt       DateTime?
   id               String             @id @default(cuid())
   orderId          String
   returnRequestId  String?
@@ -457,4 +480,17 @@ model CheckoutHold {
   snapshot        Json
 
   @@index([status, expiresAt])
+}
+
+model PaymentDispute {
+  stripeDisputeId String   @id
+  orderId         String
+  chargeId        String
+  amountCents     Int
+  currency        String
+  status          String
+  checkedAt       DateTime @updatedAt
+  order           Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@index([orderId, status])
 }

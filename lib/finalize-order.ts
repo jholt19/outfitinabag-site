@@ -61,14 +61,17 @@ export async function finalizeOrder(
   if (session.payment_status === "paid" && !paymentId) throw new Error("Missing paid payment identity.");
   const paymentKey = paymentId ?? session.id;
   const sessionOrder = () => prisma.order.findUnique({ where: { stripeSessionId: session.id } });
-  const existing = await sessionOrder();
+  // A concurrent webhook can commit after the first lookup but before the payment lookup.
+  const existing = await sessionOrder() ?? (paymentId
+    ? await prisma.order.findFirst({ where: { stripePaymentId: paymentId } })
+    : null);
   if (existing) {
+    if (existing.stripeSessionId !== session.id) {
+      throw new Error("Payment already belongs to a different checkout.");
+    }
     if (event) await recordPaymentEvent(event, existing.id);
     if (existing.checkoutHoldId) await confirmOrderOnce(existing);
     return existing;
-  }
-  if (paymentId && await prisma.order.findFirst({ where: { stripePaymentId: paymentId }, select: { id: true } })) {
-    throw new Error("Payment already belongs to a different checkout.");
   }
 
   const holdId = session.metadata?.holdId;

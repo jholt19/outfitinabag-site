@@ -225,6 +225,7 @@ export default async function VendorDashboardPage() {
           {statusBadge("Onboarding Done", selectedVendor.stripeOnboardingDone)}
           {statusBadge("Charges Enabled", selectedVendor.stripeChargesEnabled)}
           {statusBadge("Payouts Enabled", selectedVendor.stripePayoutsEnabled)}
+            {statusBadge("Transfers Enabled", selectedVendor.stripeTransfersActive)}
         </div>
       </section>
 

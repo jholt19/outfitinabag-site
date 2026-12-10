@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { reconcileCharge, reconcileDispute, reconcileRefund, reconcileTransfer } from "@/lib/settlement-adjustments";
 import type Stripe from "stripe";
 import { checkoutSandbox } from "@/lib/checkout-sandbox";
 import { releaseCheckout } from "@/lib/checkout-holds";
@@ -94,6 +95,27 @@ export async function POST(req: Request) {
         type: event.type,
         objectId: object.id,
         liveMode: event.livemode,
+      });
+    }
+    if (event.type === "charge.refunded") {
+      const order = await reconcileCharge(stripe, event.data.object.id);
+      if (order) await recordPaymentEvent({
+        stripeEventId: event.id, type: event.type, objectId: event.data.object.id, liveMode: false,
+      }, order.id);
+    } else if (
+      event.type === "refund.created" || event.type === "refund.updated" || event.type === "refund.failed" ||
+      event.type === "charge.dispute.created" || event.type === "charge.dispute.updated" || event.type === "charge.dispute.closed"
+    ) {
+      const order = event.type.startsWith("refund.")
+        ? await reconcileRefund(stripe, event.data.object.id)
+        : await reconcileDispute(stripe, event.data.object.id);
+      await recordPaymentEvent({
+        stripeEventId: event.id, type: event.type, objectId: event.data.object.id, liveMode: false,
+      }, order?.id);
+    } else if (event.type === "transfer.created" || event.type === "transfer.updated" || event.type === "transfer.reversed") {
+      await reconcileTransfer(stripe, event.data.object.id);
+      await recordPaymentEvent({
+        stripeEventId: event.id, type: event.type, objectId: event.data.object.id, liveMode: false,
       });
     }
     return NextResponse.json({ received: true });

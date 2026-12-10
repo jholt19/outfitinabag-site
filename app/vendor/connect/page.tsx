@@ -96,6 +96,7 @@ export default async function VendorConnectPage() {
             {statusBadge("Onboarding Done", vendor.stripeOnboardingDone)}
             {statusBadge("Charges Enabled", vendor.stripeChargesEnabled)}
             {statusBadge("Payouts Enabled", vendor.stripePayoutsEnabled)}
+            {statusBadge("Transfers Enabled", vendor.stripeTransfersActive)}
           </div>
 
           {vendor.stripeAccountId ? (

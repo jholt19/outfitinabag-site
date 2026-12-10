@@ -1,0 +1,232 @@
+import { randomUUID } from "node:crypto";
+import type Stripe from "stripe";
+import { prisma } from "@/lib/prisma";
+import { refreshConnectCapabilities } from "@/lib/connect-capabilities";
+
+const SAFE_RETRY_MS = 20 * 60 * 60_000;
+const LEASE_MS = 5 * 60_000;
+const RELEASE_STATES = ["PENDING", "RETRY", "PROCESSING", "BLOCKED"];
+
+export type SettlementPolicy = { anchor: "payment" | "delivery"; delayHours: number };
+
+export function settlementPolicy(): SettlementPolicy | null {
+  const anchor = process.env.MARKETPLACE_SETTLEMENT_ANCHOR;
+  const delay = process.env.MARKETPLACE_SETTLEMENT_DELAY_HOURS;
+  if (
+    (anchor !== "payment" && anchor !== "delivery") ||
+    !delay || !/^\d{1,4}$/.test(delay) ||
+    process.env.MARKETPLACE_SETTLEMENT_PROCESSING_FEES !== "platform" ||
+    process.env.MARKETPLACE_SETTLEMENT_SHIPPING_PROCEEDS !== "hold" ||
+    process.env.MARKETPLACE_NEGATIVE_BALANCE_RECOVERY !== "manual"
+  ) return null;
+
+  return { anchor, delayHours: Number(delay) };
+}
+
+export function stripeId(value: string | { id: string } | null | undefined) {
+  return typeof value === "string" ? value : value?.id;
+}
+
+function failedCode(error: unknown) {
+  if (typeof error !== "object" || !error) return "STRIPE_UNCERTAIN";
+  const code = "code" in error ? error.code : null;
+  return typeof code === "string" && /^[a-z0-9_]{1,64}$/.test(code) ? code : "STRIPE_UNCERTAIN";
+}
+
+async function eligibility(
+  orderId: string,
+  vendorId: string,
+  paidAt: Date,
+  policy: SettlementPolicy,
+) {
+  let anchor = paidAt;
+  if (policy.anchor === "delivery") {
+    const items = await prisma.orderItem.findMany({
+      where: { orderId, vendorId },
+      select: {
+        quantity: true,
+        shipmentLines: {
+          where: { shipment: { orderId, vendorId, deliveredAt: { not: null }, status: "DELIVERED" } },
+          select: { quantity: true, shipment: { select: { deliveredAt: true } } },
+        },
+      },
+    });
+    if (!items.length || items.some((item) => item.shipmentLines.reduce((sum, line) => sum + line.quantity, 0) !== item.quantity)) return null;
+    anchor = new Date(Math.max(anchor.getTime(), ...items.flatMap((item) =>
+      item.shipmentLines.map((line) => line.shipment.deliveredAt!.getTime())
+    )));
+  }
+  return new Date(anchor.getTime() + policy.delayHours * 60 * 60_000);
+}
+
+export async function recordVendorTransfer(transferId: string, external: Stripe.Transfer) {
+  return prisma.$transaction(async (tx) => {
+    const row = await tx.vendorTransfer.findUnique({ where: { id: transferId }, include: { order: true } });
+    if (!row || row.order.settlementType !== "PLATFORM" || !row.order.checkoutHoldId) return "ignored";
+    if (
+      external.livemode ||
+      external.metadata?.marketplacePayableId !== row.id ||
+      stripeId(external.destination) !== row.destinationAccountId ||
+      stripeId(external.source_transaction) !== row.sourceChargeId ||
+      external.transfer_group !== row.transferGroup ||
+      external.amount !== row.transferAmountCents || external.currency !== row.currency ||
+      (row.stripeTransferId && row.stripeTransferId !== external.id)
+    ) {
+      await tx.vendorTransfer.update({
+        where: { id: row.id },
+        data: { status: "REVIEW", lastErrorCode: "PROVIDER_MISMATCH", leaseToken: null, leaseUntil: null },
+      });
+      return "review";
+    }
+
+    const reversedCents = Math.max(row.reversedCents, external.amount_reversed);
+    const status = reversedCents === 0 ? "TRANSFERRED" : reversedCents === external.amount ? "REVERSED" : "PARTIAL_REVERSAL";
+    const changed = await tx.vendorTransfer.updateMany({
+      where: { id: row.id, reversedCents: { lte: reversedCents }, OR: [{ stripeTransferId: null }, { stripeTransferId: external.id }] },
+      data: {
+        stripeTransferId: external.id, status,
+        reversedCents, lastReconciledAt: new Date(), settledAt: row.settledAt ?? new Date(external.created * 1000),
+        leaseToken: null, leaseUntil: null, nextAttemptAt: null, lastErrorCode: null,
+      },
+    });
+
+    if (!changed.count) {
+      const current = await tx.vendorTransfer.findUniqueOrThrow({ where: { id: row.id } });
+      if (current.stripeTransferId && current.stripeTransferId !== external.id) {
+        await tx.vendorTransfer.update({
+          where: { id: row.id },
+          data: { status: "REVIEW", lastErrorCode: "DUPLICATE_PROVIDER_TRANSFERS" },
+        });
+        return "review";
+      }
+      return "unchanged";
+    }
+    if (reversedCents === 0) {
+      await tx.orderItem.updateMany({
+        where: { orderId: row.orderId, vendorId: row.vendorId, payoutStatus: "PENDING" },
+        data: { payoutStatus: "PAID", paidAt: new Date(external.created * 1000) },
+      });
+    }
+    return status.toLowerCase();
+  });
+}
+
+export async function processVendorTransfer(
+  stripe: Stripe,
+  id: string,
+  policy: SettlementPolicy,
+  now = new Date(),
+) {
+  const token = randomUUID();
+  const claimed = await prisma.vendorTransfer.updateMany({
+    where: {
+      id, status: { in: RELEASE_STATES }, stripeTransferId: null,
+      AND: [
+        { OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }] },
+        { OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }] },
+      ],
+    },
+    data: { status: "PROCESSING", leaseToken: token, leaseUntil: new Date(now.getTime() + LEASE_MS) },
+  });
+  if (!claimed.count) return "unchanged";
+
+  const row = await prisma.vendorTransfer.findUniqueOrThrow({
+    where: { id }, include: { order: true, vendor: true },
+  });
+  const order = row.order;
+  const finish = async (status: string, code: string, delay = 0) => {
+    await prisma.vendorTransfer.updateMany({
+      where: { id, leaseToken: token },
+      data: {
+        status, lastErrorCode: code, leaseToken: null, leaseUntil: null,
+        nextAttemptAt: delay ? new Date(now.getTime() + delay) : null,
+      },
+    });
+    return status.toLowerCase();
+  };
+
+  if (order.settlementType !== "PLATFORM" || !order.checkoutHoldId || !order.stripePaymentId || order.status !== "paid") {
+    return finish("REVIEW", "LEGACY_OR_INELIGIBLE_ORDER");
+  }
+
+  try {
+    // Reconcile before evaluating current release policy, including when a previous call timed out.
+    const group = `hold_${order.checkoutHoldId}`;
+    if (row.attempts > 0) {
+      const matches = [];
+      for await (const transfer of stripe.transfers.list({ transfer_group: group, limit: 100 })) {
+        if (transfer.metadata?.marketplacePayableId === row.id) matches.push(transfer);
+      }
+      if (matches.length > 1) return finish("REVIEW", "DUPLICATE_PROVIDER_TRANSFERS");
+      if (matches.length === 1) return recordVendorTransfer(row.id, matches[0]);
+      if (row.firstSentAt && now.getTime() - row.firstSentAt.getTime() >= SAFE_RETRY_MS) {
+        return finish("REVIEW", "IDEMPOTENCY_WINDOW_ELAPSED");
+      }
+    }
+
+    if (order.settlementRisk || order.stripeRefundedCents > 0) return finish("REVIEW", "ORDER_HAS_FINANCIAL_RISK");
+    const readyAt = await eligibility(order.id, row.vendorId, order.createdAt, policy);
+    await prisma.vendorTransfer.updateMany({ where: { id, leaseToken: token }, data: { eligibleAt: readyAt } });
+    if (!readyAt) return finish("BLOCKED", "WAITING_FOR_DELIVERY", 15 * 60_000);
+    if (readyAt > now) return finish("PENDING", "WAITING_FOR_RELEASE", readyAt.getTime() - now.getTime());
+
+    const target = row.destinationAccountId ?? row.vendor.stripeAccountId;
+    if (!target || row.vendor.status.toLowerCase() !== "approved" || target !== row.vendor.stripeAccountId) {
+      return finish("BLOCKED", "VENDOR_ACCOUNT_UNAVAILABLE", 15 * 60_000);
+    }
+    const account = await refreshConnectCapabilities(stripe, target);
+    if (account.capabilities?.transfers !== "active") {
+      return finish("BLOCKED", "TRANSFERS_CAPABILITY_INACTIVE", 15 * 60_000);
+    }
+
+    const intent = await stripe.paymentIntents.retrieve(order.stripePaymentId, { expand: ["latest_charge"] });
+    const charge = intent.latest_charge;
+    if (
+      intent.livemode || intent.status !== "succeeded" || intent.transfer_data?.destination ||
+      intent.transfer_group !== group || intent.metadata.holdId !== order.checkoutHoldId ||
+      !charge || typeof charge === "string" || charge.livemode || !charge.paid || !charge.captured ||
+      charge.transfer_data?.destination || charge.transfer || charge.currency !== row.currency ||
+      charge.amount_captured !== order.amountTotal || (row.sourceChargeId && row.sourceChargeId !== charge.id)
+    ) return finish("REVIEW", "SOURCE_CHARGE_UNVERIFIED");
+    if (charge.disputed || charge.amount_refunded > 0) return finish("REVIEW", "SOURCE_CHARGE_HAS_FINANCIAL_RISK");
+
+    // Recheck the database after provider reads. Keep the original request immutable on retries.
+    const amount = row.transferAmountCents ?? row.amountCents;
+    const prepared = await prisma.vendorTransfer.updateMany({
+      where: {
+        id, leaseToken: token, leaseUntil: { gt: new Date() },
+        order: { settlementRisk: null, stripeRefundedCents: 0, status: "paid" },
+        vendor: { stripeAccountId: target },
+      },
+      data: {
+        sourceChargeId: charge.id, destinationAccountId: target, transferGroup: group,
+        transferAmountCents: amount, firstSentAt: row.firstSentAt ?? now,
+        attempts: { increment: 1 },
+      },
+    });
+    if (!prepared.count) return finish("REVIEW", "ORDER_CHANGED_BEFORE_TRANSFER");
+
+    try {
+      const transfer = await stripe.transfers.create({
+        amount, currency: row.currency, destination: target,
+        source_transaction: charge.id, transfer_group: group,
+        metadata: { marketplacePayableId: row.id },
+      }, { idempotencyKey: row.requestGeneration ? `${row.idempotencyKey}:${row.requestGeneration}` : row.idempotencyKey });
+      return await recordVendorTransfer(id, transfer);
+    } catch (error) {
+      const code = failedCode(error);
+      // Only a definitive Stripe 400 rejection can start a fresh provider key.
+      if (code === "balance_insufficient" && typeof error === "object" && error &&
+          "statusCode" in error && error.statusCode === 400) {
+        await prisma.vendorTransfer.updateMany({
+          where: { id, leaseToken: token },
+          data: { firstSentAt: null, requestGeneration: { increment: 1 } },
+        });
+      }
+      const retryDelay = Math.min(60, 2 ** Math.min(row.attempts, 5)) * 60_000;
+      return finish("RETRY", code, retryDelay);
+    }
+  } catch (error) {
+    return finish("RETRY", failedCode(error), 5 * 60_000);
+  }
+}

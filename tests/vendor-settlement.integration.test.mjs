@@ -1,0 +1,225 @@
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { after, test } from "node:test";
+
+const connection = process.env.MARKETPLACE_TEST_DATABASE_URL;
+if (connection && !["127.0.0.1", "localhost", "[::1]"].includes(new URL(connection).hostname)) {
+  throw new Error("Use an isolated loopback database.");
+}
+const options = { skip: !connection };
+const policy = { anchor: "payment", delayHours: 0 };
+let prisma;
+let processVendorTransfer;
+let recordVendorTransfer;
+let settlementPolicy;
+let stageMerchandiseRefund;
+let reconcileRefund;
+let reconcileDispute;
+let reconcileTransfer;
+
+if (connection) {
+  process.env.DATABASE_URL = connection;
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      return nextResolve(specifier.startsWith("@/")
+        ? new URL(`../${specifier.slice(2)}.ts`, import.meta.url).href : specifier, context);
+    },
+  });
+  ({ prisma } = await import("../lib/prisma.ts"));
+  ({ processVendorTransfer, recordVendorTransfer, settlementPolicy } = await import("../lib/vendor-settlement.ts"));
+  ({ stageMerchandiseRefund, reconcileRefund, reconcileDispute, reconcileTransfer } = await import("../lib/settlement-adjustments.ts"));
+}
+
+after(async () => prisma?.$disconnect());
+
+async function fixture(amounts = [4000, 3200], settlementType = "PLATFORM") {
+  const uuid = crypto.randomUUID();
+  const vendors = await Promise.all(amounts.map((_, i) => prisma.vendor.create({
+    data: { email: `${i}-${uuid}@test.invalid`, name: "Test vendor", status: "approved", stripeAccountId: `acct_${i}_${uuid}` },
+  })));
+  const order = await prisma.order.create({
+    data: {
+      stripeSessionId: `cs_${uuid}`, stripePaymentId: `pi_${uuid}`, status: "paid", settlementType,
+      checkoutHoldId: `test_hold_${uuid}`, amountTotal: 10500, merchandiseCents: 9000,
+      transfers: {
+        create: amounts.map((amountCents, i) => ({
+          amountCents, currency: "usd", vendorId: vendors[i].id, idempotencyKey: `transfer-${i}-${uuid}`,
+        })),
+      },
+      items: { create: {
+        vendorId: vendors[0].id, quantity: 2, title: "Fixture", merchandiseCents: 5000, commissionCents: 1000,
+        vendorPayoutCents: 4000,
+      } },
+    }, include: { items: true, transfers: true },
+  });
+  const transferGroup = `hold_${order.checkoutHoldId}`;
+  const charge = {
+    id: `ch_${uuid}`, livemode: false, paid: true, captured: true, currency: "usd", amount_captured: 10500,
+    payment_intent: order.stripePaymentId, amount_refunded: 0,
+  };
+  const external = [];
+  const sends = [];
+  const stripe = {
+    accounts: { retrieve: async (id) => ({ id, capabilities: { transfers: "active" }, details_submitted: true }) },
+    paymentIntents: {
+      retrieve: async () => ({
+        id: order.stripePaymentId, status: "succeeded", latest_charge: charge, transfer_group: transferGroup,
+        metadata: { holdId: order.checkoutHoldId },
+      }),
+    },
+    charges: { retrieve: async () => charge },
+    transfers: {
+      async *list({ transfer_group }) {
+        for (const match of external.filter((entry) => entry.transfer_group === transfer_group)) yield match;
+      },
+      retrieve: async (id) => external.find((entry) => entry.id === id),
+      create: async (params, opts) => {
+        sends.push({ params, opts });
+        const result = {
+          ...params, id: `tr_${crypto.randomUUID()}`, livemode: false, amount_reversed: 0,
+          created: Math.floor(Date.now() / 1000),
+        };
+        external.push(result);
+        return result;
+      },
+    },
+  };
+  return { vendors, order, stripe, charge, external, sends };
+}
+
+test("multiple vendors settle separately with discounts and repeated workers or events cannot double-pay", options, async () => {
+  const { vendors, order, stripe, external, sends, charge } = await fixture();
+  const [first, second] = order.transfers;
+  await Promise.all([
+    processVendorTransfer(stripe, first.id, policy),
+    processVendorTransfer(stripe, first.id, policy),
+    processVendorTransfer(stripe, second.id, policy),
+  ]);
+  assert.equal(sends.length, 2);
+  assert.deepEqual(sends.map(({ params }) => params.amount).sort(), [3200, 4000]);
+  assert.deepEqual(sends.map(({ params }) => params.destination).sort(), vendors.map(({ stripeAccountId }) => stripeAccountId).sort());
+  assert.ok(sends.every(({ params }) => params.source_transaction === charge.id));
+
+  const observed = external.find((transfer) => transfer.metadata.marketplacePayableId === first.id);
+  await Promise.all([recordVendorTransfer(first.id, observed), recordVendorTransfer(first.id, observed)]);
+  assert.equal(await processVendorTransfer(stripe, first.id, policy), "unchanged");
+  const payable = await prisma.vendorTransfer.findUnique({ where: { id: first.id } });
+  assert.equal(payable.stripeTransferId, observed.id);
+  assert.equal(payable.status, "TRANSFERRED");
+  assert.equal(sends.length, 2);
+});
+
+test("ambiguous failures reconcile a Stripe success, and stale keys do not send again", options, async () => {
+  const { order, stripe, sends, external } = await fixture([7200]);
+  const [row] = order.transfers;
+  const create = stripe.transfers.create;
+  stripe.transfers.create = async (...args) => {
+    await create(...args);
+    throw new Error("simulated lost response");
+  };
+  assert.equal(await processVendorTransfer(stripe, row.id, policy), "retry");
+  assert.equal(external.length, 1);
+  const future = new Date(Date.now() + 21 * 60 * 60_000);
+  assert.equal(await processVendorTransfer(stripe, row.id, policy, future), "transferred");
+  assert.equal(sends.length, 1);
+
+  const second = await fixture([7200]);
+  const id = second.order.transfers[0].id;
+  let attempts = 0;
+  second.stripe.transfers.create = async () => { attempts++; throw new Error("network interrupted"); };
+  assert.equal(await processVendorTransfer(second.stripe, id, policy), "retry");
+  assert.equal(await processVendorTransfer(second.stripe, id, policy, future), "review");
+  assert.equal(attempts, 1);
+  assert.equal((await prisma.vendorTransfer.findUnique({ where: { id } })).lastErrorCode, "IDEMPOTENCY_WINDOW_ELAPSED");
+});
+
+test("definitive insufficient funds backs off, reconciles, and renews the request key", options, async () => {
+  const { order, stripe, sends } = await fixture([7200]);
+  const [row] = order.transfers;
+  const create = stripe.transfers.create;
+  const keys = [];
+  stripe.transfers.create = async (params, opts) => {
+    keys.push(opts.idempotencyKey);
+    if (keys.length === 1) throw Object.assign(new Error("insufficient"), { code: "balance_insufficient", statusCode: 400 });
+    return create(params, opts);
+  };
+  assert.equal(await processVendorTransfer(stripe, row.id, policy), "retry");
+  assert.equal(await processVendorTransfer(stripe, row.id, policy), "unchanged");
+  assert.equal(await processVendorTransfer(stripe, row.id, policy, new Date(Date.now() + 120_000)), "transferred");
+  assert.deepEqual(keys, [row.idempotencyKey, `${row.idempotencyKey}:1`]);
+  assert.equal(sends.length, 1);
+});
+
+test("destination charges, disconnected vendors, and orders without delivery do not transfer", options, async () => {
+  const old = await fixture([7200], "DESTINATION");
+  assert.equal(await processVendorTransfer(old.stripe, old.order.transfers[0].id, policy), "review");
+  const blocked = await fixture([7200]);
+  blocked.stripe.accounts.retrieve = async (id) => ({ id, capabilities: { transfers: "inactive" } });
+  assert.equal(await processVendorTransfer(blocked.stripe, blocked.order.transfers[0].id, policy), "blocked");
+  const waiting = await fixture([7200]);
+  assert.equal(await processVendorTransfer(waiting.stripe, waiting.order.transfers[0].id, { anchor: "delivery", delayHours: 48 }), "blocked");
+  assert.equal(old.sends.length + blocked.sends.length + waiting.sends.length, 0);
+  assert.equal(settlementPolicy(), null);
+});
+
+test("refunds reserve quantities, stage one reversal, and disputes hold settlement", options, async () => {
+  const { order, stripe, charge, external } = await fixture([4000]);
+  const row = order.transfers[0];
+  assert.equal(await processVendorTransfer(stripe, row.id, policy), "transferred");
+  const request = {
+    orderId: order.id, orderItemId: order.items[0].id, quantity: 1, requestKey: crypto.randomUUID(), actorId: "admin-fixture",
+  };
+  await prisma.order.update({ where: { id: order.id }, data: { currency: "usd" } });
+  const [one, two] = await Promise.all([stageMerchandiseRefund(request), stageMerchandiseRefund(request)]);
+  assert.equal(one.id, two.id);
+  assert.equal(one.merchandiseCents, 2500);
+  await assert.rejects(stageMerchandiseRefund({ ...request, requestKey: "different", quantity: 2 }), /exceeds/);
+  charge.amount_refunded = 2500;
+  stripe.refunds = { retrieve: async (id) => ({
+    id, charge: charge.id, payment_intent: order.stripePaymentId, metadata: { marketplaceRefundId: one.id },
+    currency: "usd", amount: 2500, status: "succeeded",
+  }) };
+  await Promise.all([reconcileRefund(stripe, `re_${one.id}`), reconcileRefund(stripe, `re_${one.id}`)]);
+  const reversal = await prisma.transferReversal.findFirstOrThrow({ where: { refundId: one.id } });
+  assert.equal(reversal.amountCents, 2000);
+  assert.equal(await prisma.transferReversal.count({ where: { refundId: one.id } }), 1);
+  external[0].amount_reversed = 2000;
+  stripe.transfers.listReversals = async function* () {
+    yield { id: `trr_${reversal.id}`, currency: "usd", amount: 2000, metadata: { marketplaceReversalId: reversal.id } };
+  };
+  assert.equal(await reconcileTransfer(stripe, external[0].id), "partial_reversal");
+  assert.equal((await prisma.transferReversal.findUnique({ where: { id: reversal.id } })).status, "SUCCEEDED");
+
+  stripe.disputes = { retrieve: async (id) => ({
+    id, charge: charge.id, payment_intent: order.stripePaymentId, amount: 500, currency: "usd", status: "needs_response",
+  }) };
+  await reconcileDispute(stripe, `dp_${order.id}`);
+  assert.equal((await prisma.order.findUnique({ where: { id: order.id } })).settlementRisk, "DISPUTE_REVIEW");
+});
+
+test("release waits for full delivery and the configured delay", options, async () => {
+  const { order, stripe, sends } = await fixture([4000]);
+  const row = order.transfers[0];
+  const item = order.items[0];
+  const deliveredAt = new Date();
+  const shipment = await prisma.shipment.create({
+    data: {
+      orderId: order.id, vendorId: item.vendorId, status: "DELIVERED", deliveredAt,
+      lines: { create: { orderItemId: item.id, quantity: 1 } },
+    },
+  });
+  const deliveryPolicy = { anchor: "delivery", delayHours: 2 };
+  assert.equal(await processVendorTransfer(stripe, row.id, deliveryPolicy), "blocked");
+  assert.equal(sends.length, 0);
+
+  await prisma.shipmentLine.update({
+    where: { shipmentId_orderItemId: { shipmentId: shipment.id, orderItemId: item.id } },
+    data: { quantity: 2 },
+  });
+  assert.equal(await processVendorTransfer(stripe, row.id, deliveryPolicy, new Date(deliveredAt.getTime() + 20 * 60_000)), "pending");
+  const scheduled = await prisma.vendorTransfer.findUnique({ where: { id: row.id } });
+  assert.equal(scheduled.eligibleAt.getTime(), deliveredAt.getTime() + 2 * 60 * 60_000);
+  assert.equal(sends.length, 0);
+  assert.equal(await processVendorTransfer(stripe, row.id, deliveryPolicy, new Date(deliveredAt.getTime() + 121 * 60_000)), "transferred");
+  assert.equal(sends.length, 1);
+});

@@ -51,9 +51,10 @@ export default async function AdminPayoutsPage() {
         <div>
           <h1 style={{ margin: 0 }}>Admin • Payouts</h1>
           <p style={{ marginTop: 8, color: "#666" }}>
-            Use <b>Mark Paid</b> only for reconciled legacy payments. New orders are tracked separately.
+            Use <b>Mark Paid</b> only for reconciled legacy payments. New settlement entries describe transfers to Stripe balances.
           </p>
         </div>
+        <Link href="/admin/payouts/settlement" className="underline">Settlement review</Link>
         <Link href="/admin/dashboard" style={{ fontWeight: 900 }}>
           ← Back to Dashboard
         </Link>

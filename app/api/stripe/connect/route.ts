@@ -1,6 +1,7 @@
 import { auth } from "@clerk/nextjs/server";
 import { ownedVendor } from "@/lib/authorization";
-import Stripe from "stripe";
+import { checkoutSandbox } from "@/lib/checkout-sandbox";
+import { refreshConnectCapabilities } from "@/lib/connect-capabilities";
 import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
@@ -22,14 +23,11 @@ export async function POST(req: Request) {
   if (!userId) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
   try {
-    const key = process.env.STRIPE_SECRET_KEY;
-
-    if (!key) {
-      return Response.json(
-        { error: "Missing STRIPE_SECRET_KEY" },
-        { status: 500 }
-      );
+    if (req.headers.get("sec-fetch-site") === "cross-site") {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
     }
+    const stripe = checkoutSandbox();
+    if (!stripe) return Response.json({ error: "Sandbox onboarding is unavailable." }, { status: 503 });
 
     const url = new URL(req.url);
     const vendorId = url.searchParams.get("vendorId");
@@ -53,53 +51,39 @@ export async function POST(req: Request) {
       return Response.json({ error: "Vendor approval required." }, { status: 403 });
     }
 
-    const stripe = new Stripe(key, {
-      apiVersion: "2026-01-28.clover",
-    });
-
     let stripeAccountId = vendor.stripeAccountId;
-
     if (!stripeAccountId) {
-      const account = await stripe.accounts.create({
-        type: "express",
-        email: vendor.email,
-        business_profile: {
-          name: vendor.name,
-        },
-        metadata: {
-          vendorId: vendor.id,
-        },
-      }, { idempotencyKey: `vendor-connect:${vendor.id}` });
-
-      stripeAccountId = account.id;
-
-      await prisma.vendor.update({
-        where: { id: vendor.id },
-        data: {
-          stripeAccountId,
-          stripeChargesEnabled: account.charges_enabled,
-          stripePayoutsEnabled: account.payouts_enabled,
-          stripeOnboardingDone:
-            account.details_submitted &&
-            account.charges_enabled &&
-            account.payouts_enabled,
-        },
+      const country = process.env.MARKETPLACE_CONNECT_COUNTRY?.trim().toUpperCase();
+      if (!country || !/^[A-Z]{2}$/.test(country)) {
+        return Response.json({ error: "Sandbox Connect country is not configured." }, { status: 503 });
+      }
+      const now = new Date();
+      await prisma.vendor.updateMany({
+        where: { id: vendor.id, stripeAccountId: null, stripeOnboardingStartedAt: null },
+        data: { stripeOnboardingStartedAt: now },
       });
-    } else {
-      const account = await stripe.accounts.retrieve(stripeAccountId);
-
-      await prisma.vendor.update({
-        where: { id: vendor.id },
-        data: {
-          stripeChargesEnabled: account.charges_enabled,
-          stripePayoutsEnabled: account.payouts_enabled,
-          stripeOnboardingDone:
-            account.details_submitted &&
-            account.charges_enabled &&
-            account.payouts_enabled,
-        },
-      });
+      const current = await prisma.vendor.findUniqueOrThrow({ where: { id: vendor.id } });
+      stripeAccountId = current.stripeAccountId;
+      if (!stripeAccountId) {
+        if (!current.stripeOnboardingStartedAt ||
+            now.getTime() - current.stripeOnboardingStartedAt.getTime() >= 20 * 60 * 60_000) {
+          return Response.json({ error: "An earlier onboarding attempt needs administrator review." }, { status: 409 });
+        }
+        const account = await stripe.accounts.create({
+          type: "express",
+          country,
+          capabilities: { transfers: { requested: true } },
+          metadata: { vendorId: vendor.id },
+        }, { idempotencyKey: `vendor-connect:${vendor.id}` });
+        await prisma.vendor.updateMany({
+          where: { id: vendor.id, stripeAccountId: null },
+          data: { stripeAccountId: account.id },
+        });
+        stripeAccountId = (await prisma.vendor.findUniqueOrThrow({ where: { id: vendor.id } })).stripeAccountId;
+      }
     }
+    if (!stripeAccountId) throw new Error("Account could not be attached.");
+    await refreshConnectCapabilities(stripe, stripeAccountId);
 
     const baseUrl = getBaseUrl();
 
@@ -111,8 +95,8 @@ export async function POST(req: Request) {
     });
 
     return Response.redirect(accountLink.url, 303);
-  } catch (error) {
-    console.error("Stripe Connect error:", error);
+  } catch {
+    console.error("Stripe Connect onboarding failed");
 
     return Response.json(
       {
