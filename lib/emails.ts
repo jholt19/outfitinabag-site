@@ -9,14 +9,16 @@ export async function sendOrderConfirmationEmail({
   to,
   orderNumber,
   total,
+  idempotencyKey,
 }: {
   to: string;
   orderNumber: string;
   total: string;
+  idempotencyKey: string;
 }) {
-  if (!resend || !to) return;
+  if (!resend || !to) throw new Error("Email delivery is unavailable.");
 
-  await resend.emails.send({
+  const result = await resend.emails.send({
     from: emailFrom,
     to,
     subject: `Your OutfitInABag order ${orderNumber} is confirmed`,
@@ -29,7 +31,8 @@ export async function sendOrderConfirmationEmail({
         <p>You can view your order status from your account.</p>
       </div>
     `,
-  });
+  }, { idempotencyKey });
+  if (result.error) throw new Error("Email provider declined confirmation.");
 }
 
 export async function sendShippingUpdateEmail({

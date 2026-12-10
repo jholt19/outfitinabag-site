@@ -39,6 +39,11 @@ function SuccessInner() {
           return;
         }
 
+        if (data?.needsReview) {
+          setStatus("failed");
+          setMsg("Your payment was recorded. Your order needs review. Please do not pay again.");
+          return;
+        }
         setStatus("saved");
         setMsg(data?.message || "Your order has been confirmed.");
       } catch {

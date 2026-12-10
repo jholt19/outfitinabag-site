@@ -9,6 +9,7 @@ datasource db {
 }
 
 model Bundle {
+  reservedStock      Int         @default(0)
   id                 String      @id @default(cuid())
   vendorId           String
   title              String
@@ -36,17 +37,23 @@ model Bundle {
 }
 
 model Order {
-  id              String   @id @default(cuid())
-  orderNumber     Int?     @unique @default(dbgenerated("nextval('order_number_seq'::regclass)"))
-  stripeSessionId String   @unique
-  stripePaymentId String?
-  paymentKey      String?  @unique
-  email           String?
-  clerkUserId     String?
-  amountTotal     Int?
-  currency        String?
-  status          String?
-  createdAt       DateTime @default(now())
+  checkoutHoldId           String?   @unique
+  shippingAddressEncrypted String?
+  exceptionCode            String?
+  exceptionResolvedAt      DateTime?
+  confirmationClaimedAt    DateTime?
+  confirmationSentAt       DateTime?
+  id                       String    @id @default(cuid())
+  orderNumber              Int?      @unique @default(dbgenerated("nextval('order_number_seq'::regclass)"))
+  stripeSessionId          String    @unique
+  stripePaymentId          String?
+  paymentKey               String?   @unique
+  email                    String?
+  clerkUserId              String?
+  amountTotal              Int?
+  currency                 String?
+  status                   String?
+  createdAt                DateTime  @default(now())
 
   promoCode     String?
   discountCents Int     @default(0)
@@ -117,6 +124,7 @@ model OrderItem {
 }
 
 model PromoCode {
+  reservedUses   Int       @default(0)
   id             String    @id @default(cuid())
   vendorId       String?
   code           String    @unique
@@ -434,4 +442,19 @@ model RefundLine {
 
   @@id([refundId, orderItemId])
   @@index([orderItemId])
+}
+
+model CheckoutHold {
+  lastCheckedAt   DateTime?
+  id              String    @id @default(cuid())
+  userId          String
+  activeUserId    String?   @unique
+  status          String    @default("HELD")
+  stripeSessionId String?   @unique
+  stripeCreateAt  DateTime?
+  expiresAt       DateTime
+  createdAt       DateTime  @default(now())
+  snapshot        Json
+
+  @@index([status, expiresAt])
 }

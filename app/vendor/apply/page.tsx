@@ -11,7 +11,7 @@ function VendorApplyForm() {
   const [email, setEmail] = useState("");
   const [website, setWebsite] = useState("");
   const [instagram, setInstagram] = useState("");
-  const [result, setResult] = useState<any>(null);
+  const [result, setResult] = useState<{ ok?: boolean; message?: string; error?: string } | null>(null);
   const [loading, setLoading] = useState(false);
 
   async function submit() {

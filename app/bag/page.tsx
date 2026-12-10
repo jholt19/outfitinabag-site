@@ -17,6 +17,7 @@ export default async function BagPage({
 }: {
   searchParams?: Promise<{
     promo?: string;
+    cartError?: string;
   }>;
 }) {
   const params = searchParams ? await searchParams : {};
@@ -355,6 +356,11 @@ export default async function BagPage({
             method="POST"
             className="mt-6"
           >
+            {params.cartError && (
+              <p role="alert" className="mb-4 text-sm text-red-700">
+                This checkout could not start. Check stock and promo availability, or try again shortly.
+              </p>
+            )}
             <input type="hidden" name="cart" value="true" />
 
             {promo && <input type="hidden" name="promo" value={promo.code} />}

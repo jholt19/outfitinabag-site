@@ -1,5 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 import Stripe from "stripe";
+import { checkoutSandbox } from "@/lib/checkout-sandbox";
 import { finalizeOrder, isFulfillable } from "@/lib/finalize-order";
 
 export const runtime = "nodejs";
@@ -15,11 +16,10 @@ export async function POST(req: Request) {
     return Response.json({ error: "Missing or invalid checkout session" }, { status: 400 });
   }
 
-  const key = process.env.STRIPE_SECRET_KEY;
-  if (!key) return Response.json({ error: "Checkout is unavailable" }, { status: 503 });
+  const stripe = checkoutSandbox();
+  if (!stripe) return Response.json({ error: "Checkout is unavailable" }, { status: 503 });
 
   try {
-    const stripe = new Stripe(key, { apiVersion: "2026-01-28.clover" });
     const session = await stripe.checkout.sessions.retrieve(sessionId, {
       expand: ["payment_intent"],
     });
@@ -31,12 +31,12 @@ export async function POST(req: Request) {
     }
 
     const order = await finalizeOrder(stripe, session);
-    return Response.json({ ok: true, orderId: order.id, orderNumber: order.orderNumber });
+    return Response.json({ ok: true, orderId: order.id, orderNumber: order.orderNumber, needsReview: order.status === "paid_exception" });
   } catch (error) {
     if (error instanceof Stripe.errors.StripeInvalidRequestError && error.code === "resource_missing") {
       return Response.json({ error: "Checkout not found" }, { status: 404 });
     }
-    console.error("Order finalization failed:", error);
+    console.error("Order finalization failed");
     return Response.json({ error: "Unable to confirm the order" }, { status: 500 });
   }
 }

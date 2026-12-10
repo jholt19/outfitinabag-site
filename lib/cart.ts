@@ -64,7 +64,7 @@ export function addToBag(item: Addable) {
         ...items,
         {
           id: item.id,
-          bundleId: (item as any).bundleId || undefined,
+          bundleId: "bundleId" in item ? item.bundleId : undefined,
           title: item.title,
           price: item.price,
           image: item.image,

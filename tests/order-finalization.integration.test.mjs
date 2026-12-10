@@ -103,8 +103,11 @@ test("concurrent checkout replays commit one order and one stock deduction per i
       id: `unfulfillable-${prefix}`,
       payment_intent: { id: `other-payment-${prefix}` },
     };
-    await assert.rejects(finalizeOrder(stripe, unfulfillable), /no longer in stock/);
-    assert.equal(await prisma.order.count({ where: { stripeSessionId: unfulfillable.id } }), 0);
+    const exception = await finalizeOrder(stripe, unfulfillable);
+    assert.equal(exception.status, "paid_exception");
+    assert.equal(exception.exceptionCode, "LEGACY_STOCK_UNAVAILABLE");
+    assert.equal(await prisma.order.count({ where: { stripeSessionId: unfulfillable.id } }), 1);
+    assert.equal(await prisma.vendorTransfer.count({ where: { orderId: exception.id } }), 0);
     const restocked = await prisma.bundle.findUniqueOrThrow({ where: { id: inventory[0].bundleId } });
     assert.equal(restocked.stock, 1);
 

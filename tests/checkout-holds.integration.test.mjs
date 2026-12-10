@@ -1,0 +1,212 @@
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { after, test } from "node:test";
+
+const connection = process.env.MARKETPLACE_TEST_DATABASE_URL;
+if (connection && !["127.0.0.1", "localhost", "[::1]"].includes(new URL(connection).hostname)) {
+  throw new Error("Use an isolated loopback database.");
+}
+
+let prisma;
+let reserveCheckout;
+let createHeldSession;
+let releaseCheckout;
+let reconcileCheckout;
+let finalizeOrder;
+let openShipping;
+const emails = [];
+globalThis.marketplaceConfirmationMock = async (options) => { emails.push(options); };
+
+if (connection) {
+  process.env.DATABASE_URL = connection;
+  process.env.MARKETPLACE_SHIPPING_KEY = Buffer.alloc(32, 11).toString("base64");
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === "@/lib/emails") {
+        return { url: "data:text/javascript,export const sendOrderConfirmationEmail = globalThis.marketplaceConfirmationMock", shortCircuit: true };
+      }
+      return nextResolve(specifier.startsWith("@/")
+        ? new URL(`../${specifier.slice(2)}.ts`, import.meta.url).href : specifier, context);
+    },
+  });
+  ({ prisma } = await import("../lib/prisma.ts"));
+  ({ reserveCheckout, createHeldSession, releaseCheckout } = await import("../lib/checkout-holds.ts"));
+  ({ reconcileCheckout } = await import("../lib/reconcile-checkout.ts"));
+  ({ finalizeOrder } = await import("../lib/finalize-order.ts"));
+  ({ openShipping } = await import("../lib/shipping-address.ts"));
+}
+
+after(async () => prisma?.$disconnect());
+
+async function bundle(stock = 1) {
+  const id = crypto.randomUUID();
+  const vendor = await prisma.vendor.create({ data: { email: `${id}@test.invalid`, name: "Vendor" } });
+  return prisma.bundle.create({
+    data: {
+      vendorId: vendor.id, title: "Outfit", description: "Fixture", price: 5000,
+      stock, published: true, occasion: "CASUAL",
+    },
+  });
+}
+
+function input(bundleId = null) {
+  return { userId: crypto.randomUUID(), bundleId, promoCode: "", countries: ["US"], baseUrl: "http://localhost:3000" };
+}
+
+const settings = { skip: !connection };
+
+test("concurrent buyers cannot both reserve the last unit, and verified expiry frees it", settings, async () => {
+  const product = await bundle();
+  const inputs = [input(product.id), input(product.id)];
+  const attempts = await Promise.allSettled(inputs.map(reserveCheckout));
+  const holds = attempts.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+  assert.equal(holds.length, 1);
+  assert.equal((await prisma.bundle.findUnique({ where: { id: product.id } })).reservedStock, 1);
+
+  const [hold] = holds;
+  assert.equal(await releaseCheckout(hold.id), false);
+  const expired = {
+    id: `cs_test_${hold.id}`, livemode: false, mode: "payment", status: "expired",
+    payment_status: "unpaid", metadata: { holdId: hold.id },
+  };
+  await prisma.checkoutHold.update({
+    where: { id: hold.id }, data: { expiresAt: new Date(0), stripeCreateAt: new Date() },
+  });
+  const stripe = { checkout: { sessions: { async *list() { yield expired; }, retrieve: async () => expired } } };
+  assert.equal(await reconcileCheckout(stripe, hold.id), "released");
+  assert.equal(await reconcileCheckout(stripe, hold.id), "unchanged");
+  await reserveCheckout(inputs.find((entry) => entry.userId !== hold.userId));
+  const stock = await prisma.bundle.findUnique({ where: { id: product.id } });
+  assert.equal(stock.stock, 1);
+  assert.equal(stock.reservedStock, 1);
+});
+
+test("limited promos reserve atomically and unpaid completion cannot consume stock", settings, async () => {
+  const product = await bundle(3);
+  const promo = await prisma.promoCode.create({
+    data: { code: crypto.randomUUID(), isActive: true, percentOff: 20, maxUses: 1 },
+  });
+  const requests = [input(product.id), input(product.id)].map((entry) => ({ ...entry, promoCode: promo.code }));
+  const attempts = await Promise.allSettled(requests.map(reserveCheckout));
+  const [hold] = attempts.flatMap((entry) => entry.status === "fulfilled" ? [entry.value] : []);
+  assert.equal(attempts.filter((entry) => entry.status === "fulfilled").length, 1);
+  const session = {
+    id: `cs_test_${hold.id}`, mode: "payment", status: "complete", payment_status: "unpaid",
+    metadata: { checkoutType: "single", holdId: hold.id },
+  };
+  await assert.rejects(finalizeOrder({}, session), /not eligible/);
+  const before = await prisma.promoCode.findUnique({ where: { id: promo.id } });
+  assert.equal(before.usedCount, 0);
+  assert.equal(before.reservedUses, 1);
+  // Trusted terminal provider event releases both counters.
+  assert.equal(await releaseCheckout(hold.id, session.id), true);
+  const after = await prisma.promoCode.findUnique({ where: { id: promo.id } });
+  assert.equal(after.usedCount, 0);
+  assert.equal(after.reservedUses, 0);
+  assert.equal((await prisma.bundle.findUnique({ where: { id: product.id } })).reservedStock, 0);
+});
+
+test("one idempotent discounted multi-vendor checkout consumes holds and sends one confirmation", settings, async () => {
+  const products = [await bundle(), await bundle()];
+  const request = input();
+  await prisma.cart.create({
+    data: { userId: request.userId, items: { create: products.map((product) => ({ bundleId: product.id })) } },
+  });
+  const promo = await prisma.promoCode.create({
+    data: { code: crypto.randomUUID(), vendorId: products[0].vendorId, percentOff: 20, maxUses: 1 },
+  });
+  request.promoCode = promo.code;
+
+  const holds = await Promise.all([reserveCheckout(request), reserveCheckout(request)]);
+  assert.equal(holds[0].id, holds[1].id);
+  const hold = holds[0];
+  const sessionId = `cs_test_${hold.id}`;
+  const writes = new Map();
+  const once = (value, params, key) => {
+    if (writes.has(key)) assert.deepEqual(writes.get(key), params);
+    writes.set(key, params);
+    return value;
+  };
+  const stripe = {
+    products: { create: async (params, opts) => once({ id: "prod_scoped" }, params, opts.idempotencyKey) },
+    coupons: { create: async (params, opts) => once({ id: "coupon_scoped" }, params, opts.idempotencyKey) },
+    checkout: { sessions: {
+      create: async (params, opts) => once({ id: sessionId, status: "open" }, params, opts.idempotencyKey),
+      retrieve: async () => ({ id: sessionId, status: "open" }),
+      async *listLineItems() {
+        for (const [i, product] of products.entries()) {
+          yield {
+            id: `line_${hold.id}_${i}`, quantity: 1, amount_subtotal: 5000, amount_discount: i === 0 ? 1000 : 0,
+            price: { unit_amount: 5000, product: { metadata: { bundleId: product.id, vendorId: product.vendorId }, images: [] } },
+          };
+        }
+      },
+    } },
+  };
+  const sessions = await Promise.all(holds.map((entry) => createHeldSession(stripe, entry)));
+  assert.deepEqual(sessions.map(({ id }) => id), [sessionId, sessionId]);
+  assert.equal(writes.size, 3);
+  const options = writes.get(`hold:${hold.id}:session`);
+  assert.equal(options.payment_intent_data.transfer_group, `hold_${hold.id}`);
+  assert.equal(options.payment_intent_data.transfer_data, undefined);
+  assert.deepEqual(options.shipping_address_collection.allowed_countries, ["US"]);
+  assert.deepEqual(writes.get(`hold:${hold.id}:coupon`).applies_to.products, ["prod_scoped"]);
+
+  const session = {
+    id: sessionId, status: "complete", mode: "payment", payment_status: "paid",
+    payment_intent: { id: `pi_${hold.id}` }, metadata: options.metadata, currency: "usd",
+    customer_email: "buyer@test.invalid", amount_total: 10100,
+    total_details: { amount_discount: 1000, amount_shipping: 800, amount_tax: 300 },
+    collected_information: { shipping_details: { name: "Test Buyer", address: { line1: "1 Test St", country: "US" } } },
+  };
+  const event = { stripeEventId: `evt_${hold.id}`, type: "checkout.session.completed", objectId: session.id, liveMode: false };
+  const results = await Promise.all([
+    finalizeOrder(stripe, session, event), finalizeOrder(stripe, session, event), finalizeOrder(stripe, session),
+  ]);
+  assert.equal(new Set(results.map(({ id }) => id)).size, 1);
+  const order = await prisma.order.findUnique({
+    where: { stripeSessionId: session.id }, include: { paymentEvents: true, transfers: true },
+  });
+  assert.equal(order.platformFeeCents, 1800);
+  assert.deepEqual(order.transfers.map(({ amountCents }) => amountCents).sort(), [3200, 4000]);
+  assert.equal(order.paymentEvents.length, 1);
+  assert.equal(emails.filter(({ idempotencyKey }) => idempotencyKey === `order-confirmation/${order.id}`).length, 1);
+  assert.ok(order.confirmationSentAt);
+  assert.ok(!order.shippingAddressEncrypted.includes("1 Test St"));
+  assert.equal(openShipping(order.shippingAddressEncrypted, order.stripeSessionId).address.line1, "1 Test St");
+  assert.throws(() => openShipping(order.shippingAddressEncrypted, "wrong_session"));
+  assert.equal((await prisma.promoCode.findUnique({ where: { id: promo.id } })).usedCount, 1);
+  assert.equal((await prisma.checkoutHold.findUnique({ where: { id: hold.id } })).status, "CONSUMED");
+  const stock = await prisma.bundle.findMany({ where: { id: { in: products.map(({ id }) => id) } } });
+  assert.ok(stock.every((item) => item.stock === 0 && item.reservedStock === 0));
+});
+
+test("a late payment against a released hold is recorded once for review", settings, async () => {
+  const product = await bundle();
+  const buyer = input(product.id);
+  const hold = await reserveCheckout(buyer);
+  const sessionId = `cs_late_${hold.id}`;
+  await releaseCheckout(hold.id, sessionId);
+  await reserveCheckout(input(product.id));
+  const session = {
+    id: sessionId, status: "complete", mode: "payment", payment_status: "paid",
+    payment_intent: { id: `pi_late_${hold.id}` }, currency: "usd",
+    metadata: { holdId: hold.id, checkoutType: "single", userId: buyer.userId },
+    amount_total: 5000,
+    collected_information: { shipping_details: { name: "Buyer", address: { line1: "1 Test St", country: "US" } } },
+  };
+  const stripe = { checkout: { sessions: { async *listLineItems() {
+    yield {
+      id: `line_late_${hold.id}`, quantity: 1, amount_subtotal: 5000, amount_discount: 0,
+      price: { unit_amount: 5000, product: { metadata: { bundleId: product.id, vendorId: product.vendorId }, images: [] } },
+    };
+  } } } };
+  const results = await Promise.all([finalizeOrder(stripe, session), finalizeOrder(stripe, session)]);
+  assert.equal(results[0].id, results[1].id);
+  assert.equal(results[0].status, "paid_exception");
+  assert.equal(results[0].exceptionCode, "HOLD_ALREADY_CLOSED");
+  assert.equal(await prisma.vendorTransfer.count({ where: { orderId: results[0].id } }), 0);
+  const stock = await prisma.bundle.findUnique({ where: { id: product.id } });
+  assert.equal(stock.stock, 1);
+  assert.equal(stock.reservedStock, 1);
+});

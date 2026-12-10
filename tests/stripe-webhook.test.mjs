@@ -4,7 +4,18 @@ import { test } from "node:test";
 import Stripe from "stripe";
 
 const received = [];
+const releases = [];
+const signingStripe = new Stripe("sk_test_mock_only");
+const session = {
+  id: "cs_test_mock", status: "complete", payment_status: "unpaid",
+  metadata: { holdId: "hold_mock" },
+};
 globalThis.marketplaceWebhookTest = {
+  stripe: {
+    webhooks: signingStripe.webhooks,
+    checkout: { sessions: { retrieve: async () => session } },
+  },
+  releaseCheckout: async (...args) => { releases.push(args); },
   recordPaymentEvent: async (event) => { received.push(event); },
   isFulfillable: () => false,
   finalizeOrder: () => { throw new Error("Unexpected finalization"); },
@@ -13,9 +24,14 @@ globalThis.marketplaceWebhookTest = {
 registerHooks({
   resolve(specifier, context, nextResolve) {
     const mocks = {
+      "@/lib/checkout-sandbox": "export const checkoutSandbox = () => globalThis.marketplaceWebhookTest.stripe;",
+      "@/lib/checkout-holds": "export const releaseCheckout = globalThis.marketplaceWebhookTest.releaseCheckout;",
       "next/server": "export const NextResponse = Response;",
       "@/lib/finalize-order": "export const { recordPaymentEvent, isFulfillable, finalizeOrder } = globalThis.marketplaceWebhookTest;",
     };
+    if (specifier.startsWith("@/") && !mocks[specifier]) {
+      return nextResolve(new URL(`../${specifier.slice(2)}.ts`, import.meta.url).href, context);
+    }
     return mocks[specifier]
       ? { url: `data:text/javascript,${encodeURIComponent(mocks[specifier])}`, shortCircuit: true }
       : nextResolve(specifier, context);
@@ -23,6 +39,7 @@ registerHooks({
 });
 
 test("Stripe webhook rejects unsigned events and records a correctly signed failure event", async () => {
+  process.env.MARKETPLACE_CHECKOUT_SANDBOX = "enabled";
   process.env.STRIPE_SECRET_KEY = "sk_test_mock_only";
   const webhookSecret = "whsec_mock_only";
   process.env.STRIPE_WEBHOOK_SECRET = webhookSecret;
@@ -32,9 +49,9 @@ test("Stripe webhook rejects unsigned events and records a correctly signed fail
     id: "evt_mock",
     type: "checkout.session.async_payment_failed",
     livemode: false,
-    data: { object: { id: "cs_test_mock" } },
+    data: { object: session },
   });
-  const signature = new Stripe("sk_test_mock_only").webhooks.generateTestHeaderString({
+  const signature = signingStripe.webhooks.generateTestHeaderString({
     payload,
     secret: webhookSecret,
   });
@@ -44,7 +61,9 @@ test("Stripe webhook rejects unsigned events and records a correctly signed fail
 
   assert.equal((await POST(request({}))).status, 400);
   assert.deepEqual(received, []);
+  assert.deepEqual(releases, []);
   assert.equal((await POST(request({ "stripe-signature": signature }))).status, 200);
+  assert.deepEqual(releases, [["hold_mock", "cs_test_mock"]]);
   assert.deepEqual(received, [{
     stripeEventId: "evt_mock",
     objectId: "cs_test_mock",

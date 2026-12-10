@@ -1,15 +1,17 @@
 import { NextResponse } from "next/server";
-import Stripe from "stripe";
+import type Stripe from "stripe";
+import { checkoutSandbox } from "@/lib/checkout-sandbox";
+import { releaseCheckout } from "@/lib/checkout-holds";
 import { finalizeOrder, isFulfillable, recordPaymentEvent } from "@/lib/finalize-order";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
-  const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
+  const stripe = checkoutSandbox();
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
 
-  if (!stripeSecretKey || !webhookSecret) {
+  if (!stripe || !webhookSecret) {
     console.error("Stripe webhook configuration is missing.");
 
     return NextResponse.json(
@@ -29,10 +31,6 @@ export async function POST(req: Request) {
 
   const rawBody = await req.text();
 
-  const stripe = new Stripe(stripeSecretKey, {
-    apiVersion: "2026-01-28.clover",
-  });
-
   let event: Stripe.Event;
 
   try {
@@ -41,14 +39,15 @@ export async function POST(req: Request) {
       signature,
       webhookSecret
     );
-  } catch (error) {
-    console.error("Invalid Stripe webhook signature:", error);
+  } catch {
 
     return NextResponse.json(
       { error: "Invalid webhook signature." },
       { status: 400 }
     );
   }
+
+  if (event.livemode) return NextResponse.json({ error: "Sandbox events only." }, { status: 400 });
 
   try {
     if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
@@ -68,17 +67,38 @@ export async function POST(req: Request) {
       } else {
         await recordPaymentEvent(reference);
       }
-    } else if (event.type === "checkout.session.async_payment_failed" || event.type === "charge.refunded") {
+    } else if (
+      event.type === "checkout.session.expired" ||
+      event.type === "checkout.session.async_payment_failed" ||
+      event.type === "charge.refunded"
+    ) {
+      const object = event.data.object;
+      if (event.type !== "charge.refunded") {
+        const session = event.data.object;
+        const holdId = session.metadata?.holdId;
+        if (holdId) {
+          if (session.status === "expired" && session.payment_status === "unpaid") {
+            await releaseCheckout(holdId, session.id);
+          } else if (event.type === "checkout.session.async_payment_failed") {
+            const current = await stripe.checkout.sessions.retrieve(session.id, { expand: ["payment_intent"] });
+            if (isFulfillable(current)) {
+              await finalizeOrder(stripe, current);
+            } else if (current.status === "complete" && current.payment_status === "unpaid") {
+              await releaseCheckout(holdId, session.id);
+            }
+          }
+        }
+      }
       await recordPaymentEvent({
         stripeEventId: event.id,
         type: event.type,
-        objectId: event.data.object.id,
+        objectId: object.id,
         liveMode: event.livemode,
       });
     }
     return NextResponse.json({ received: true });
-  } catch (error) {
-    console.error("Stripe event processing failed:", { eventId: event.id, error });
+  } catch {
+    console.error("Stripe event processing failed:", event.id);
     return NextResponse.json({ error: "Webhook processing failed" }, { status: 500 });
   }
 }

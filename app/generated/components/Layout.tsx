@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
 const CART_KEY = "oia_cart_v1";
 
@@ -7,28 +7,24 @@ function countCartItems() {
   if (typeof window === "undefined") return 0;
   try {
     const raw = localStorage.getItem(CART_KEY);
-    const items = raw ? JSON.parse(raw) : [];
-    return items.reduce((sum: number, x: any) => sum + (x.qty || 0), 0);
+    const items: { qty?: number }[] = raw ? JSON.parse(raw) : [];
+    return items.reduce((sum, item) => sum + (item.qty || 0), 0);
   } catch {
     return 0;
   }
 }
 
+function subscribeCart(notify: () => void) {
+  window.addEventListener("storage", notify);
+  const timer = setInterval(notify, 800);
+  return () => {
+    window.removeEventListener("storage", notify);
+    clearInterval(timer);
+  };
+}
+
 export default function Layout({ children }: { children: React.ReactNode }) {
-  const [cartCount, setCartCount] = useState(0);
-
-  useEffect(() => {
-    setCartCount(countCartItems());
-    const onStorage = () => setCartCount(countCartItems());
-    window.addEventListener("storage", onStorage);
-
-    // Also update cart count after “Add to bag” alerts
-    const id = setInterval(() => setCartCount(countCartItems()), 800);
-    return () => {
-      window.removeEventListener("storage", onStorage);
-      clearInterval(id);
-    };
-  }, []);
+  const cartCount = useSyncExternalStore(subscribeCart, countCartItems, () => 0);
 
   return (
     <div style={{ minHeight: "100vh", background: "#fafafa" }}>

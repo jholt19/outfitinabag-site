@@ -67,9 +67,11 @@ export default function Layout({ children }: LayoutProps) {
   const [bagCount, setBagCount] = useState(0);
   const [isAdmin, setIsAdmin] = useState(false);
 
-  useEffect(() => {
+  const [menuPath, setMenuPath] = useState(pathname);
+  if (menuPath !== pathname) {
+    setMenuPath(pathname);
     setMenuOpen(false);
-  }, [pathname]);
+  }
 
   useEffect(() => {
     document.body.style.overflow = menuOpen ? "hidden" : "";

@@ -1,3 +1,4 @@
+import { openShipping } from "@/lib/shipping-address";
 import { requireAdmin } from "@/lib/admin";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
@@ -37,6 +38,15 @@ export default async function AdminOrderDetailPage({
         </div>
       </main>
     );
+  }
+
+  let shipping: ReturnType<typeof openShipping> | null = null;
+  if (order.shippingAddressEncrypted) {
+    try {
+      shipping = openShipping(order.shippingAddressEncrypted, order.stripeSessionId);
+    } catch {
+      // Keep the order available to the administrator if the address key is unavailable.
+    }
   }
 
   const byVendor = new Map<
@@ -83,6 +93,19 @@ export default async function AdminOrderDetailPage({
           ← Back to Orders
         </Link>
       </div>
+
+      {order.shippingAddressEncrypted && (
+        <section className="mt-4 rounded-xl border border-black/10 p-4">
+          <h2 className="font-semibold">Shipping address</h2>
+          {shipping ? (
+            <address className="not-italic">
+              {[shipping.name, shipping.address.line1, shipping.address.line2,
+                [shipping.address.city, shipping.address.state, shipping.address.postal_code].filter(Boolean).join(" "),
+                shipping.address.country].filter(Boolean).map((line, index) => <div key={index}>{line}</div>)}
+            </address>
+          ) : <p>Shipping address is temporarily unavailable.</p>}
+        </section>
+      )}
 
       <section style={{ marginTop: 14, border: "1px solid #e5e7eb", borderRadius: 12, background: "white", padding: 14 }}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 12 }}>

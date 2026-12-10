@@ -15,6 +15,10 @@ export async function updateBundleInventory(formData: FormData) {
   const stock = Number(formData.get("stock") || 0);
   const lowStockThreshold = Number(formData.get("lowStockThreshold") || 5);
 
+  if (!Number.isSafeInteger(stock) || stock < 0 || !Number.isSafeInteger(lowStockThreshold) || lowStockThreshold < 0) {
+    throw new Error("Inventory values must be nonnegative whole numbers.");
+  }
+
   if (!bundleId) {
     throw new Error("Missing bundle ID.");
   }
@@ -28,16 +32,19 @@ export async function updateBundleInventory(formData: FormData) {
     throw new Error("Vendor account not connected.");
   }
 
-  await prisma.bundle.updateMany({
+  const result = await prisma.bundle.updateMany({
     where: {
       id: bundleId,
       vendorId: vendor.id,
+      reservedStock: { lte: stock },
     },
     data: {
       stock: Math.max(0, stock),
       lowStockThreshold: Math.max(0, lowStockThreshold),
     },
   });
+
+  if (!result.count) throw new Error("Stock cannot be set below the reserved quantity.");
 
   revalidatePath("/vendor/dashboard");
   revalidatePath("/vendor/orders");

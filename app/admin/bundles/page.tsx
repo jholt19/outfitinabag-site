@@ -4,7 +4,6 @@ import { requireAdmin } from "@/lib/admin";
 import { toggleBundleFeatured, toggleBundlePublished } from "./actions/toggle";
 import { updateBundleTitle } from "./actions/updateTitle";
 import { updateBundleImage } from "./actions/updateImage";
-import { updateBundleRetailValue } from "./actions/updateRetailValue";
 import { updateBundleTier } from "./actions/updateTier";
 import { approveBundle } from "./actions/approve";
 import { uploadCloudinaryImage } from "./actions/uploadCloudinaryImage";

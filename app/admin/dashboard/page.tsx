@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { requireAdmin } from "@/lib/admin";
 export default async function AdminDashboardPage() {
   await requireAdmin();
@@ -19,31 +20,31 @@ export default async function AdminDashboardPage() {
           gap: 16,
         }}
       >
-        <a href="/admin/orders" style={card}>
+        <Link href="/admin/orders" style={card}>
           <div style={cardTitle}>Orders</div>
 
           <div style={cardText}>
             View paid orders and manage fulfillment/refunds.
           </div>
-        </a>
+        </Link>
 
-        <a href="/admin/vendors" style={card}>
+        <Link href="/admin/vendors" style={card}>
           <div style={cardTitle}>Vendors</div>
 
           <div style={cardText}>
             Approve vendors and manage marketplace sellers.
           </div>
-        </a>
+        </Link>
 
-        <a href="/admin/bundles" style={card}>
+        <Link href="/admin/bundles" style={card}>
           <div style={cardTitle}>Bundles</div>
 
           <div style={cardText}>
             Review and manage storefront outfit bundles.
           </div>
-        </a>
+        </Link>
 
-        <a href="/admin/promo" style={promoCard}>
+        <Link href="/admin/promo" style={promoCard}>
           <div style={cardTitle}>Promo Codes</div>
 
           <div style={cardText}>
@@ -67,7 +68,7 @@ export default async function AdminDashboardPage() {
           >
             Marketing
           </div>
-        </a>
+        </Link>
       </div>
     </main>
   );
