@@ -103,6 +103,7 @@ export default async function FinancialProtection() {
   return <main className="mx-auto max-w-5xl space-y-6 px-4 py-10">
     <Link href="/admin/payouts/settlement" className="underline">Settlement exceptions</Link>
     <h1 className="text-3xl font-semibold">Financial protection</h1>
+    <Link href="/admin/payouts/reconciliation" className="underline">Marketplace reconciliation</Link>
     <section className="grid gap-2 rounded-xl border p-4 sm:grid-cols-2">
       <p>Recorded gross merchandise {amount((orders._sum.gmvCents ?? 0) + (orders._sum.discountCents ?? 0))}</p>
       <p>Platform commissions {amount(orders._sum.platformFeeCents)}</p>

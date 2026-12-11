@@ -36,7 +36,7 @@ export default async function VendorReturns() {
         shipmentLines: { select: { quantity: true, shipment: { select: { id: true, status: true, trackingNumber: true } } } } },
       orderBy: { createdAt: "desc" }, take: 100 }),
     prisma.returnRequest.findMany({ where: { lines: { some: {}, every: { shipmentLine: { shipment: { vendor: { clerkUserId: userId } } } } } },
-      select: { id: true, status: true, reason: true, returnTracking: true, inspection: true, evidenceType: true,
+      select: { id: true, status: true, reason: true, returnTracking: true, shipBy: true, inspection: true, evidenceType: true,
         lines: { select: { quantity: true, shipmentLine: { select: { orderItem: { select: { title: true } } } } } } },
       orderBy: { requestedAt: "desc" }, take: 100 }),
   ]);
@@ -64,6 +64,7 @@ export default async function VendorReturns() {
         <strong>{row.lines.map((line) => `${line.quantity} × ${line.shipmentLine.orderItem.title}`).join(", ")}</strong>
         <p>{row.status} · {row.reason} {row.returnTracking && `· ${row.returnTracking}`}</p>
         {row.evidenceType && <a href={`/api/returns/evidence/${row.id}`} className="underline">Download supporting photo</a>}
+        {row.shipBy && <p>Return ship-by deadline: {row.shipBy.toISOString()}</p>}
         {row.inspection && <p>{row.inspection}</p>}
         {["APPROVED", "IN_TRANSIT", "RECEIVED", "INSPECTED"].includes(row.status) && <form action={recordReturn} className="grid max-w-lg gap-2">
           <input type="hidden" name="id" value={row.id} />

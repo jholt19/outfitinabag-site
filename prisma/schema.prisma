@@ -37,6 +37,8 @@ model Bundle {
 }
 
 model Order {
+  stripeFeeCheckedAt       DateTime?
+  stripeFeeObservedAt      DateTime?
   riskPolicy               Json?
   settlementRisk           String?
   stripeRefundedCents      Int              @default(0)
@@ -606,4 +608,18 @@ model ReturnLedgerEntry {
   createdAt   DateTime @default(now())
 
   @@index([currency, kind])
+}
+
+model RecoveryPlan {
+  id          String   @id @default(cuid())
+  recoveryId  String
+  payableId   String
+  amountCents Int
+  currency    String
+  approvedBy  String
+  state       String   @default("PROPOSED")
+  createdAt   DateTime @default(now())
+
+  @@unique([recoveryId, payableId])
+  @@index([payableId])
 }

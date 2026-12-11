@@ -3,7 +3,7 @@ import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
-import { recordedPolicy, canRequestReturn, addCalendarDays } from "@/lib/financial-policy";
+import { recordedPolicy, canRequestReturn, marketDate, marketDayStart } from "@/lib/financial-policy";
 import { requestShipmentReturn } from "@/lib/return-foundation";
 import { updateReturn } from "@/lib/return-management";
 
@@ -72,11 +72,11 @@ export default async function ReturnsPage({ searchParams }: { searchParams: Prom
       {shipments.map((shipment) => {
         const terms = recordedPolicy(shipment.order.riskPolicy);
         const delivered = shipment.carrierVerifiedAt && shipment.deliveredAt;
-        const eligible = delivered && terms && canRequestReturn(delivered, now, terms.returnDays);
+        const eligible = delivered && terms && canRequestReturn(delivered, now, terms.returnDays, terms.marketTimeZone);
         return <article key={shipment.id} className="space-y-3 rounded-2xl border p-5">
           <h3 className="font-semibold">Order {shipment.order.orderNumber}</h3>
           <p>{shipment.status} · {shipment.carrier} {shipment.trackingNumber}</p>
-          {delivered && terms && <p>Standard return deadline: {addCalendarDays(delivered, terms.returnDays).toISOString().slice(0, 10)} (UTC, end of day)</p>}
+          {delivered && terms && <p>Standard return deadline: {marketDate(marketDayStart(delivered, terms.returnDays, terms.marketTimeZone), terms.marketTimeZone)} ({terms.marketTimeZone ?? "UTC"}, end of day)</p>}
           {!terms && <p>Contact support to confirm the return terms for this order.</p>}
           {shipment.lines.map((line) => {
             const remaining = line.quantity - line.returnLines.filter(({ request }) => !["REJECTED", "CANCELLED"].includes(request.status))

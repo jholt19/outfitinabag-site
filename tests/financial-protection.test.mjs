@@ -24,3 +24,13 @@ test("reserve calculation is a vendor liability and historical terms are not inv
   assert.equal(result.releaseAt.toISOString(), "2027-03-01T00:00:00.000Z");
   assert.equal(recordedPolicy(null), null);
 });
+
+test("Chicago purchase terms preserve local midnight across DST without changing UTC orders", async () => {
+  const { marketDayStart, canRequestReturn } = await import("../lib/financial-policy.ts");
+  const delivered = new Date("2026-10-25T22:00:00Z");
+  assert.equal(marketDayStart(delivered, 15, "America/Chicago").toISOString(), "2026-11-09T06:00:00.000Z");
+  assert.equal(marketDayStart(delivered, 15).toISOString(), "2026-11-09T00:00:00.000Z");
+  const finalLocalHour = new Date("2026-11-09T05:59:59Z");
+  assert.equal(canRequestReturn(delivered, finalLocalHour, 14, "America/Chicago"), true);
+  assert.equal(canRequestReturn(delivered, finalLocalHour, 14), false);
+});

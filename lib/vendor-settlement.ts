@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type Stripe from "stripe";
 import { prisma } from "@/lib/prisma";
-import { hasOpenReturn, recordedPolicy, transfersSuspended } from "@/lib/financial-policy";
+import { hasOpenReturn, marketDayStart, recordedPolicy, transfersSuspended, type MarketTimeZone } from "@/lib/financial-policy";
 import { refreshConnectCapabilities } from "@/lib/connect-capabilities";
 
 const SAFE_RETRY_MS = 20 * 60 * 60_000;
@@ -40,6 +40,7 @@ async function eligibility(
   paidAt: Date,
   policy: SettlementPolicy,
   requireVerified = false,
+  marketTimeZone?: MarketTimeZone,
 ) {
   let anchor = paidAt;
   if (policy.anchor === "delivery") {
@@ -58,7 +59,7 @@ async function eligibility(
       item.shipmentLines.map((line) => line.shipment.deliveredAt!.getTime())
     )));
   }
-  if (requireVerified) anchor.setUTCHours(0, 0, 0, 0);
+  if (requireVerified) return marketDayStart(anchor, policy.delayHours / 24, marketTimeZone);
   return new Date(anchor.getTime() + policy.delayHours * 60 * 60_000);
 }
 
@@ -191,7 +192,7 @@ export async function processVendorTransfer(
     const terms = recordedPolicy(order.riskPolicy);
     if (order.riskPolicy !== null && !terms) return finish("REVIEW", "INVALID_PURCHASE_POLICY");
     const releasePolicy = terms ? { anchor: "delivery" as const, delayHours: terms.settlementDays * 24 } : policy;
-    const readyAt = await eligibility(order.id, row.vendorId, order.createdAt, releasePolicy, Boolean(terms));
+    const readyAt = await eligibility(order.id, row.vendorId, order.createdAt, releasePolicy, Boolean(terms), terms?.marketTimeZone);
     await prisma.vendorTransfer.updateMany({ where: { id, leaseToken: token }, data: { eligibleAt: readyAt } });
     if (!readyAt) return finish("BLOCKED", "WAITING_FOR_DELIVERY", 15 * 60_000);
     if (readyAt > now) return finish("PENDING", "WAITING_FOR_RELEASE", readyAt.getTime() - now.getTime());
@@ -217,7 +218,7 @@ export async function processVendorTransfer(
     const balance = charge.balance_transaction;
     if (balance && typeof balance !== "string" && balance.currency === row.currency) {
       await prisma.order.updateMany({
-        where: { id: order.id, stripePaymentId: intent.id }, data: { stripeFeeCents: balance.fee },
+        where: { id: order.id, stripePaymentId: intent.id }, data: { stripeFeeCents: balance.fee, stripeFeeObservedAt: new Date() },
       });
     }
     if (charge.disputed || charge.amount_refunded !== order.stripeRefundedCents || charge.outcome?.risk_level === "highest" || charge.review) return finish("REVIEW", "SOURCE_CHARGE_HAS_FINANCIAL_RISK");

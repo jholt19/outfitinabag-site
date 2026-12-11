@@ -15,6 +15,8 @@ let reconcileCheckout;
 let finalizeOrder;
 let openShipping;
 const emails = [];
+const notices = [];
+globalThis.marketplaceNoticeMock = { emails: { send: async (message, options) => { notices.push({ message, options }); return { data: {} }; } } };
 globalThis.marketplaceConfirmationMock = async (options) => { emails.push(options); };
 
 if (connection) {
@@ -23,7 +25,7 @@ if (connection) {
   registerHooks({
     resolve(specifier, context, nextResolve) {
       if (specifier === "@/lib/emails") {
-        return { url: "data:text/javascript,export const sendOrderConfirmationEmail = globalThis.marketplaceConfirmationMock", shortCircuit: true };
+        return { url: "data:text/javascript,export const sendOrderConfirmationEmail = globalThis.marketplaceConfirmationMock; export const resend = globalThis.marketplaceNoticeMock;", shortCircuit: true };
       }
       return nextResolve(specifier.startsWith("@/")
         ? new URL(`../${specifier.slice(2)}.ts`, import.meta.url).href : specifier, context);
@@ -179,6 +181,72 @@ test("one idempotent discounted multi-vendor checkout consumes holds and sends o
   assert.equal((await prisma.checkoutHold.findUnique({ where: { id: hold.id } })).status, "CONSUMED");
   const stock = await prisma.bundle.findMany({ where: { id: { in: products.map(({ id }) => id) } } });
   assert.ok(stock.every((item) => item.stock === 0 && item.reservedStock === 0));
+
+  const { shipItem, verifyDelivery } = await import("../lib/shipment-workflow.ts");
+  const { requestShipmentReturn, approveShipmentReturn } = await import("../lib/return-foundation.ts");
+  const { updateReturn } = await import("../lib/return-management.ts");
+  const { executeRefund } = await import("../lib/refund-execution.ts");
+  const { stageMerchandiseRefund } = await import("../lib/settlement-adjustments.ts");
+  const { hasOpenReturn, marketDate } = await import("../lib/financial-policy.ts");
+  const { sendDueNotices } = await import("../lib/fulfillment-notices.ts");
+  const items = await prisma.orderItem.findMany({ where: { orderId: order.id } });
+  const shipments = [];
+  for (const [index, product] of products.entries()) {
+    const item = items.find((entry) => entry.vendorId === product.vendorId);
+    const vendorUser = crypto.randomUUID();
+    await prisma.vendor.update({ where: { id: product.vendorId }, data: { clerkUserId: vendorUser, status: "approved" } });
+    const shipment = await shipItem(vendorUser, item.id, 1, "UPS", `TEST-${index}-${hold.id}`);
+    const deliveredAt = new Date(Date.now() - (2 - index) * 24 * 60 * 60_000);
+    await prisma.shipment.update({ where: { id: shipment.id }, data: { shippedAt: new Date(deliveredAt.getTime() - 60_000) } });
+    await verifyDelivery({ eventId: `carrier-${shipment.id}`, shipmentId: shipment.id,
+      deliveredAt, evidence: "Mock carrier delivery", actorId: "carrier-test" });
+    shipments.push({ shipment, item, vendorUser, deliveredAt });
+  }
+  assert.notEqual(marketDate(shipments[0].deliveredAt), marketDate(shipments[1].deliveredAt));
+  const first = shipments[0];
+  const returned = await requestShipmentReturn({ userId: request.userId,
+    shipmentId: first.shipment.id, orderItemId: first.item.id, quantity: 1, reason: "DAMAGED" });
+  assert.equal(await hasOpenReturn(order.id, products[0].vendorId), true);
+  assert.equal(await hasOpenReturn(order.id, products[1].vendorId), false);
+  await approveShipmentReturn(returned.id, "admin-fixture", new Date(), "Review sandbox instructions.");
+  await updateReturn({ id: returned.id, role: "vendor", actorId: first.vendorUser, event: "RECEIVE", detail: "Received" });
+  await updateReturn({ id: returned.id, role: "vendor", actorId: first.vendorUser, event: "INSPECT", detail: "Inspected" });
+  const refund = await stageMerchandiseRefund({ orderId: order.id, orderItemId: first.item.id,
+    quantity: 1, returnRequestId: returned.id, requestKey: returned.id, actorId: "admin-fixture" });
+  const charge = { id: `ch_${hold.id}`, paid: true, captured: true, currency: "usd",
+    amount_captured: 10100, amount_refunded: 0, payment_intent: session.payment_intent.id };
+  let stripeRefund;
+  const refundStripe = {
+    paymentIntents: { retrieve: async () => ({ id: session.payment_intent.id, status: "succeeded",
+      transfer_group: `hold_${hold.id}`, metadata: { holdId: hold.id }, latest_charge: charge }) },
+    charges: { retrieve: async () => charge },
+    refunds: {
+      create: async ({ amount, metadata }) => {
+        charge.amount_refunded = amount;
+        stripeRefund = { id: `re_${refund.id}`, status: "succeeded", currency: "usd", metadata, amount,
+          charge: charge.id, payment_intent: charge.payment_intent };
+        return stripeRefund;
+      },
+      retrieve: async () => stripeRefund,
+    },
+  };
+  assert.equal(await executeRefund(refundStripe, refund.id), "observed");
+  assert.equal(await executeRefund(refundStripe, refund.id), "unchanged");
+  await sendDueNotices();
+  await sendDueNotices();
+  for (const { shipment } of shipments) {
+    for (const action of ["shipped", "delivered"]) {
+      assert.equal(notices.filter(({ options }) => options.idempotencyKey === `shipment-${shipment.id}-${action}`).length, 1);
+    }
+  }
+  const journal = await prisma.$queryRaw`SELECT kind, "amountCents" FROM "MarketplaceJournal" WHERE "orderId" = ${order.id}`;
+  assert.equal(journal.find((entry) => entry.kind === "MERCHANDISE_GROSS").amountCents, 10000n);
+  assert.equal(journal.find((entry) => entry.kind === "MERCHANDISE_DISCOUNT").amountCents, 1000n);
+  assert.equal(journal.find((entry) => entry.kind === "CUSTOMER_REFUND").amountCents, 4000n);
+  assert.equal(journal.find((entry) => entry.kind === "COMMISSION_REFUNDED").amountCents, 800n);
+  const vendorPayables = await prisma.vendorTransfer.findMany({ where: { orderId: order.id } });
+  assert.equal(vendorPayables.find((entry) => entry.vendorId === products[0].vendorId).amountCents, 0);
+  assert.equal(vendorPayables.find((entry) => entry.vendorId === products[1].vendorId).amountCents, 4000);
 });
 
 test("a late payment against a released hold is recorded once for review", settings, async () => {

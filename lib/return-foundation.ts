@@ -1,6 +1,6 @@
 import { queueNotice } from "@/lib/fulfillment-notices";
 import { prisma } from "@/lib/prisma";
-import { addCalendarDays, canRequestReturn, recordedPolicy } from "@/lib/financial-policy";
+import { marketDayStart, canRequestReturn, recordedPolicy } from "@/lib/financial-policy";
 
 export async function requestShipmentReturn(input: {
   userId: string; shipmentId: string; orderItemId: string; quantity: number; reason: string;
@@ -20,7 +20,7 @@ export async function requestShipmentReturn(input: {
     await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${line.shipment.orderId} FOR UPDATE`;
     const terms = recordedPolicy(line.shipment.order.riskPolicy);
     if (!terms || !line.shipment.deliveredAt || !line.shipment.carrierVerifiedAt ||
-        !canRequestReturn(line.shipment.deliveredAt, now, terms.returnDays)) {
+        !canRequestReturn(line.shipment.deliveredAt, now, terms.returnDays, terms.marketTimeZone)) {
       throw new Error("Return requires manual policy or eligibility review.");
     }
     const prior = await tx.returnLine.aggregate({
@@ -48,8 +48,7 @@ export async function approveShipmentReturn(id: string, actorId: string, now = n
     const request = await tx.returnRequest.findUniqueOrThrow({ where: { id }, include: { order: true } });
     const terms = recordedPolicy(request.order.riskPolicy);
     if (!terms) throw new Error("Historical terms require review.");
-    const shipBy = addCalendarDays(now, terms.returnShipDays + 1);
-    shipBy.setUTCHours(0, 0, 0, 0);
+    const shipBy = marketDayStart(now, terms.returnShipDays + 1, terms.marketTimeZone);
     const changed = await tx.returnRequest.updateMany({
       where: { id, status: "REQUESTED" },
       data: { status: "APPROVED", approvedAt: now, shipBy, instructions },

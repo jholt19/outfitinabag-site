@@ -370,3 +370,31 @@ test("refund worker deduplicates customer refunds and failed recovery does not b
     }
   }
 });
+
+test("recovery proposals serialize, respect the cap, and never reduce a payable", options, async () => {
+  const { planRecovery } = await import("../lib/recovery-planning.ts");
+  const { order } = await fixture([4000]);
+  const payable = order.transfers[0];
+  const recovery = await prisma.vendorRecovery.create({
+    data: { refundId: crypto.randomUUID(), vendorId: payable.vendorId, amountCents: 1200,
+      currency: "usd", createdAt: new Date(Date.now() - 60_000) },
+  });
+  const prior = process.env.MARKETPLACE_RECOVERY_PLAN_CAP_BPS;
+  process.env.MARKETPLACE_RECOVERY_PLAN_CAP_BPS = "2500";
+  try {
+    const request = { recoveryId: recovery.id, payableId: payable.id, cents: 1000, actorId: "admin-fixture" };
+    const plans = await Promise.all([planRecovery(request), planRecovery(request)]);
+    assert.equal(plans[0].id, plans[1].id);
+    await assert.rejects(planRecovery({ ...request, cents: 1001 }), /already exists/);
+    const another = await prisma.vendorRecovery.create({
+      data: { refundId: crypto.randomUUID(), vendorId: payable.vendorId, amountCents: 1200,
+        currency: "usd", createdAt: new Date(Date.now() - 60_000) },
+    });
+    await assert.rejects(planRecovery({ ...request, recoveryId: another.id, cents: 1 }), /exceeds/);
+    assert.equal((await prisma.vendorTransfer.findUnique({ where: { id: payable.id } })).amountCents, 4000);
+    assert.equal((await prisma.vendorRecovery.findUnique({ where: { id: recovery.id } })).status, "OUTSTANDING");
+  } finally {
+    if (prior === undefined) delete process.env.MARKETPLACE_RECOVERY_PLAN_CAP_BPS;
+    else process.env.MARKETPLACE_RECOVERY_PLAN_CAP_BPS = prior;
+  }
+});

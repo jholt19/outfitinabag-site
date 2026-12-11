@@ -1,4 +1,7 @@
+import { requirePreviewDatabase } from "@/lib/preview-isolation";
 import { PrismaClient } from "@prisma/client";
+
+requirePreviewDatabase(process.env);
 
 const dbUrl =
   process.env.DATABASE_URL ||
