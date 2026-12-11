@@ -367,6 +367,10 @@ model VendorTransfer {
 }
 
 model TransferReversal {
+  firstAttemptAt   DateTime?
+  nextAttemptAt    DateTime?
+  leaseUntil       DateTime?
+  failureCode      String?
   id               String         @id @default(cuid())
   transferId       String
   refundId         String
@@ -414,16 +418,22 @@ model ShipmentLine {
 }
 
 model ReturnRequest {
-  approvedAt  DateTime?
-  shipBy      DateTime?
-  reason      String?
-  id          String        @id @default(cuid())
-  orderId     String
-  status      String        @default("REQUESTED")
-  requestedAt DateTime      @default(now())
-  order       Order         @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  lines       ReturnLine[]
-  refunds     OrderRefund[]
+  returnTracking String?
+  instructions   String?
+  inspection     String?
+  decisionReason String?
+  evidence       Bytes?
+  evidenceType   String?
+  approvedAt     DateTime?
+  shipBy         DateTime?
+  reason         String?
+  id             String        @id @default(cuid())
+  orderId        String
+  status         String        @default("REQUESTED")
+  requestedAt    DateTime      @default(now())
+  order          Order         @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  lines          ReturnLine[]
+  refunds        OrderRefund[]
 
   @@index([orderId])
 }
@@ -441,24 +451,29 @@ model ReturnLine {
 }
 
 model OrderRefund {
-  approvalActorId  String?
-  approvedAt       DateTime?
-  id               String             @id @default(cuid())
-  orderId          String
-  returnRequestId  String?
-  idempotencyKey   String             @unique
-  stripeRefundId   String?            @unique
-  merchandiseCents Int
-  commissionCents  Int
-  shippingCents    Int
-  taxCents         Int
-  currency         String
-  status           String             @default("PENDING")
-  createdAt        DateTime           @default(now())
-  order            Order              @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  request          ReturnRequest?     @relation(fields: [returnRequestId], references: [id], onDelete: Restrict)
-  lines            RefundLine[]
-  reversals        TransferReversal[]
+  executionApproved Boolean            @default(false)
+  firstAttemptAt    DateTime?
+  nextAttemptAt     DateTime?
+  leaseUntil        DateTime?
+  failureCode       String?
+  approvalActorId   String?
+  approvedAt        DateTime?
+  id                String             @id @default(cuid())
+  orderId           String
+  returnRequestId   String?
+  idempotencyKey    String             @unique
+  stripeRefundId    String?            @unique
+  merchandiseCents  Int
+  commissionCents   Int
+  shippingCents     Int
+  taxCents          Int
+  currency          String
+  status            String             @default("PENDING")
+  createdAt         DateTime           @default(now())
+  order             Order              @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  request           ReturnRequest?     @relation(fields: [returnRequestId], references: [id], onDelete: Restrict)
+  lines             RefundLine[]
+  reversals         TransferReversal[]
 
   @@index([orderId])
   @@index([returnRequestId])
@@ -549,4 +564,46 @@ model CheckoutVendorExposure {
 
   @@id([holdId, vendorId])
   @@index([vendorId, createdAt])
+}
+
+model CarrierDeliveryEvent {
+  id          String   @id
+  shipmentId  String
+  deliveredAt DateTime
+  receivedAt  DateTime @default(now())
+}
+
+model FulfillmentNotice {
+  key            String    @id
+  email          String
+  message        String
+  createdAt      DateTime  @default(now())
+  firstAttemptAt DateTime?
+  nextAttemptAt  DateTime?
+  leaseUntil     DateTime?
+  sentAt         DateTime?
+  needsReview    Boolean   @default(false)
+}
+
+model VendorRecovery {
+  id          String   @id @default(cuid())
+  refundId    String
+  vendorId    String
+  amountCents Int
+  currency    String
+  status      String   @default("OUTSTANDING")
+  createdAt   DateTime @default(now())
+
+  @@unique([refundId, vendorId])
+}
+
+model ReturnLedgerEntry {
+  key         String   @id
+  orderId     String
+  kind        String
+  amountCents Int
+  currency    String
+  createdAt   DateTime @default(now())
+
+  @@index([currency, kind])
 }

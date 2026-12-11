@@ -135,6 +135,8 @@ export default async function VendorDashboardPage() {
 
   return (
     <main className="mx-auto max-w-7xl px-4 pb-14 pt-6 sm:px-6 lg:px-8">
+      <Link href="/vendor/returns" className="mb-4 mr-4 inline-block underline">Shipments and returns</Link>
+
       <section className="rounded-[32px] border border-black/10 bg-[#f7f5f2] p-6 sm:p-8">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>

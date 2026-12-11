@@ -1,3 +1,4 @@
+import { queueNotice } from "@/lib/fulfillment-notices";
 import type Stripe from "stripe";
 import { prisma } from "@/lib/prisma";
 import { allocatePartialRefund } from "@/lib/marketplace-finance";
@@ -9,15 +10,25 @@ export async function stageMerchandiseRefund(input: {
   quantity: number;
   requestKey: string;
   actorId: string;
+  returnRequestId?: string;
+  shippingCents?: number;
+  taxCents?: number;
 }) {
   if (input.quantity < 1 || !Number.isSafeInteger(input.quantity)) throw new Error("Invalid refund quantity.");
+  const shippingCents = input.shippingCents ?? 0;
+  const taxCents = input.taxCents ?? 0;
+  if (![shippingCents, taxCents].every((amount) => Number.isSafeInteger(amount) && amount >= 0) ||
+      (shippingCents && process.env.MARKETPLACE_REFUND_SHIPPING !== "admin") ||
+      (taxCents && process.env.MARKETPLACE_REFUND_TAX !== "admin")) {
+    throw new Error("Shipping or tax refund policy is disabled.");
+  }
   return prisma.$transaction(async (tx) => {
     // Serialize allocations and idempotency checks for the same order.
     await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${input.orderId} FOR UPDATE`;
     const key = `marketplace-refund:${input.orderId}:${input.requestKey}`;
     const prior = await tx.orderRefund.findUnique({ where: { idempotencyKey: key }, include: { lines: true } });
     if (prior) {
-      if (prior.lines[0]?.orderItemId !== input.orderItemId || prior.lines[0]?.quantity !== input.quantity) {
+      if (prior.lines[0]?.orderItemId !== input.orderItemId || prior.lines[0]?.quantity !== input.quantity || prior.shippingCents !== shippingCents || prior.taxCents !== taxCents) {
         throw new Error("Refund request already used for different items.");
       }
       return prior;
@@ -33,6 +44,24 @@ export async function stageMerchandiseRefund(input: {
         (item.order.settlementRisk && item.order.settlementRisk !== "REFUND_STAGED")) {
       throw new Error("Order requires financial review before a refund can be staged.");
     }
+    if (input.returnRequestId) {
+      const inspected = await tx.returnRequest.findFirst({
+        where: { id: input.returnRequestId, orderId: item.orderId, status: "INSPECTED",
+          lines: { some: { orderItemId: item.id, quantity: { gte: input.quantity } } } },
+      });
+      if (!inspected) throw new Error("Inspection and an eligible quantity are required.");
+      await tx.returnRequest.update({ where: { id: inspected.id }, data: { status: "REFUND_APPROVED" } });
+    }
+    if (shippingCents || taxCents) {
+      const allocated = await tx.orderRefund.aggregate({
+        where: { orderId: item.orderId, status: { not: "CANCELLED" } },
+        _sum: { shippingCents: true, taxCents: true },
+      });
+      if ((allocated._sum.shippingCents ?? 0) + shippingCents > (item.order.shippingCents ?? 0) ||
+          (allocated._sum.taxCents ?? 0) + taxCents > (item.order.taxCents ?? 0)) {
+        throw new Error("Shipping or tax refund exceeds the original charge.");
+      }
+    }
     const used = await tx.refundLine.aggregate({
       where: { orderItemId: item.id, refund: { status: { not: "CANCELLED" } } },
       _sum: { quantity: true },
@@ -41,12 +70,13 @@ export async function stageMerchandiseRefund(input: {
       quantity: item.quantity, merchandiseCents: item.merchandiseCents, commissionCents: item.commissionCents,
     }, used._sum.quantity ?? 0, input.quantity);
     await tx.order.update({ where: { id: input.orderId }, data: { settlementRisk: "REFUND_STAGED" } });
-    return tx.orderRefund.create({
+    const staged = await tx.orderRefund.create({
       data: {
         orderId: item.orderId, idempotencyKey: key, status: "APPROVED",
+        returnRequestId: input.returnRequestId, executionApproved: Boolean(input.returnRequestId),
         approvalActorId: input.actorId, approvedAt: new Date(),
         merchandiseCents: allocation.merchandiseCents, commissionCents: allocation.commissionCents,
-        shippingCents: 0, taxCents: 0, currency: item.order.currency,
+        shippingCents, taxCents, currency: item.order.currency,
         lines: {
           create: {
             orderItemId: item.id, quantity: input.quantity, merchandiseCents: allocation.merchandiseCents,
@@ -55,6 +85,11 @@ export async function stageMerchandiseRefund(input: {
         },
       },
     });
+    if (input.returnRequestId) await tx.financialAudit.create({ data: {
+      actorId: input.actorId, kind: "REFUND_APPROVED", subjectId: input.returnRequestId,
+      detail: { refundId: staged.id, quantity: input.quantity, merchandiseCents: staged.merchandiseCents },
+    } });
+    return staged;
   });
 }
 
@@ -64,7 +99,7 @@ export async function reconcileCharge(stripe: Stripe, chargeId: string) {
   if (!paymentId || charge.livemode) return null;
   if (!charge.disputed && !charge.amount_refunded) return null;
   await prisma.order.updateMany({
-    where: { stripePaymentId: paymentId, stripeRefundedCents: { lte: charge.amount_refunded } },
+    where: { stripePaymentId: paymentId, stripeRefundedCents: charge.disputed ? { lte: charge.amount_refunded } : { lt: charge.amount_refunded } },
     data: {
       stripeRefundedCents: charge.amount_refunded,
       settlementRisk: charge.disputed ? "DISPUTE_REVIEW" : "REFUND_REVIEW",
@@ -130,6 +165,23 @@ export async function reconcileRefund(stripe: Stripe, refundId: string) {
       data: { stripeRefundId: refund.id, status },
     });
     if (status === "SUCCEEDED") {
+      for (const [kind, amountCents] of [
+        ["CUSTOMER_REFUND", refund.amount], ["COMMISSION_REVERSED", staged.commissionCents],
+        ["VENDOR_MERCHANDISE_REVERSED", staged.merchandiseCents - staged.commissionCents],
+      ] as const) {
+        await tx.returnLedgerEntry.upsert({
+          where: { key: `${refund.id}-${kind}` }, update: {},
+          create: { key: `${refund.id}-${kind}`, orderId: staged.orderId, kind, amountCents, currency: refund.currency },
+        });
+      }
+      if (staged.returnRequestId) {
+        await tx.returnRequest.update({ where: { id: staged.returnRequestId }, data: { status: "REFUNDED" } });
+        await tx.financialAudit.create({ data: {
+          actorId: "stripe-reconciliation", kind: "CUSTOMER_REFUND_RECONCILED", subjectId: staged.returnRequestId,
+          detail: { refundId: refund.id, amountCents: refund.amount },
+        } });
+      }
+      await queueNotice(tx, `refund-${staged.id}-completed`, staged.order.email, "Your refund was processed.");
       const vendorShares = new Map<string, number>();
       for (const line of staged.lines) {
         const vendorId = line.orderItem.vendorId;
@@ -139,7 +191,18 @@ export async function reconcileRefund(stripe: Stripe, refundId: string) {
         const transfer = await tx.vendorTransfer.findUnique({
           where: { orderId_vendorId: { orderId: staged.orderId, vendorId } },
         });
-        if (!transfer?.stripeTransferId || !amountCents) continue;
+        if (!transfer || !amountCents) continue;
+        const adjusted = await tx.vendorTransfer.updateMany({
+          where: { id: transfer.id, stripeTransferId: null, firstSentAt: null,
+            attempts: 0, leaseUntil: null, amountCents: { gte: amountCents } },
+          data: { amountCents: { decrement: amountCents } },
+        });
+        if (adjusted.count) continue;
+        await tx.vendorRecovery.upsert({
+          where: { refundId_vendorId: { refundId: staged.id, vendorId } }, update: {},
+          create: { refundId: staged.id, vendorId, amountCents, currency: staged.currency },
+        });
+        if (!transfer.stripeTransferId) continue;
         const alreadyPlanned = await tx.transferReversal.aggregate({
           where: { transferId: transfer.id, status: { notIn: ["CANCELLED", "FAILED"] } },
           _sum: { amountCents: true },
@@ -160,6 +223,27 @@ export async function reconcileRefund(stripe: Stripe, refundId: string) {
         });
       }
     }
+    if (status === "SUCCEEDED") {
+      const totals = await tx.orderRefund.aggregate({
+        where: { orderId: staged.orderId, status: "SUCCEEDED" },
+        _sum: { merchandiseCents: true, shippingCents: true, taxCents: true },
+      });
+      const successful = (totals._sum.merchandiseCents ?? 0) + (totals._sum.shippingCents ?? 0) + (totals._sum.taxCents ?? 0);
+      const remaining = await tx.orderRefund.count({
+        where: { orderId: staged.orderId, status: { notIn: ["SUCCEEDED", "CANCELLED"] } },
+      });
+      if (!remaining) {
+      const released = await tx.order.updateMany({
+        where: { id: staged.orderId, stripeRefundedCents: successful, settlementRisk: { in: ["REFUND_REVIEW", "REFUND_STAGED"] } },
+        data: { settlementRisk: null },
+      });
+      if (released.count) await tx.vendorTransfer.updateMany({
+        where: { orderId: staged.orderId, stripeTransferId: null, attempts: 0, status: "REVIEW",
+          lastErrorCode: { in: ["ORDER_HAS_FINANCIAL_RISK", "SOURCE_CHARGE_HAS_FINANCIAL_RISK", "ORDER_CHANGED_BEFORE_TRANSFER"] } },
+        data: { status: "PENDING", nextAttemptAt: null, lastErrorCode: null },
+      });
+      }
+    }
     return { id: staged.orderId };
   });
 }
@@ -174,14 +258,28 @@ export async function reconcileTransfer(stripe: Stripe, stripeTransferId: string
   for await (const reversal of stripe.transfers.listReversals(transfer.id, { limit: 100 })) {
     const reversalId = reversal.metadata?.marketplaceReversalId;
     if (!reversalId) continue;
-    await prisma.transferReversal.updateMany({
+    await prisma.$transaction(async (tx) => {
+    const changed = await tx.transferReversal.updateMany({
       where: {
         id: reversalId, transferId: payableId, amountCents: reversal.amount,
         transfer: { currency: reversal.currency },
         OR: [{ stripeReversalId: null }, { stripeReversalId: reversal.id }],
-        status: { in: ["REVIEW", "SUBMITTED"] },
+        status: { in: ["REVIEW", "SUBMITTED", "RECOVERY_REVIEW"] },
       },
       data: { status: "SUCCEEDED", stripeReversalId: reversal.id },
+    });
+    if (changed.count) {
+      const row = await tx.transferReversal.findUniqueOrThrow({ where: { id: reversalId }, include: { transfer: true } });
+      await tx.vendorRecovery.updateMany({
+        where: { refundId: row.refundId, vendorId: row.transfer.vendorId, amountCents: row.amountCents },
+        data: { status: "RECOVERED" },
+      });
+      await tx.returnLedgerEntry.upsert({
+        where: { key: `reversal-${reversal.id}` }, update: {},
+        create: { key: `reversal-${reversal.id}`, orderId: row.transfer.orderId,
+          kind: "VENDOR_RECOVERED", amountCents: row.amountCents, currency: reversal.currency },
+      });
+    }
     });
   }
   return state;

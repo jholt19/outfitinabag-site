@@ -116,6 +116,8 @@ export default async function AccountPage() {
 
   return (
     <main className="mx-auto max-w-7xl px-4 pb-14 pt-6 sm:px-6 lg:px-8">
+      <Link href="/account/returns" className="mb-4 mr-4 inline-block underline">Shipments and returns</Link>
+
       <section className="rounded-[32px] border border-black/10 bg-[#f7f5f2] p-6 sm:p-8">
         <div className="inline-flex rounded-full bg-black px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-white">
           My Account

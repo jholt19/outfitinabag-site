@@ -289,3 +289,84 @@ test("last-day shipment return reserves the quantity and approval gives seven ca
   const approved = await prisma.returnRequest.findUniqueOrThrow({ where: { id: request.id } });
   assert.equal(approved.shipBy.toISOString(), "2026-12-24T00:00:00.000Z");
 });
+
+test("carrier verification rejects wrong tracking and duplicate delivery; return records are owner scoped", options, async () => {
+  const { shipItem, verifyDelivery } = await import("../lib/shipment-workflow.ts");
+  const { requestShipmentReturn, approveShipmentReturn } = await import("../lib/return-foundation.ts");
+  const { updateReturn } = await import("../lib/return-management.ts");
+  const { order, vendors } = await fixture([4000]);
+  const item = order.items[0];
+  const buyer = crypto.randomUUID();
+  const vendor = crypto.randomUUID();
+  await prisma.vendor.update({ where: { id: vendors[0].id }, data: { clerkUserId: vendor } });
+  await prisma.order.update({ where: { id: order.id }, data: { clerkUserId: buyer, email: "customer@test.invalid",
+    riskPolicy: { version: 1, returnDays: 14, returnShipDays: 7, settlementDays: 15, reserveBps: 1000, reserveDays: 90, reserveEnabled: false } } });
+  await assert.rejects(shipItem("other", item.id, 1, "UPS", "TRACK-1234"), /not found/);
+  const shipment = await shipItem(vendor, item.id, 1, "UPS", "TRACK-1234");
+  const input = { eventId: `event-${shipment.id}`, shipmentId: shipment.id, carrier: "UPS",
+    trackingNumber: "TRACK-1234", deliveredAt: new Date(), actorId: "carrier-test", evidence: "verified tracking" };
+  await assert.rejects(verifyDelivery({ ...input, trackingNumber: "WRONG" }), /does not match/);
+  assert.equal(await verifyDelivery(input), true);
+  assert.equal(await verifyDelivery(input), false);
+  const returned = await requestShipmentReturn({ userId: buyer, shipmentId: shipment.id, orderItemId: item.id, quantity: 1, reason: "DAMAGED" });
+  await approveShipmentReturn(returned.id, "admin", new Date(), "Sandbox return instructions");
+  await assert.rejects(updateReturn({ id: returned.id, actorId: "other", role: "customer", event: "TRACK", detail: "RETURN-123" }), /not found/);
+  await assert.rejects(updateReturn({ id: returned.id, actorId: "other", role: "vendor", event: "RECEIVE", detail: "Received" }), /not found/);
+  await assert.rejects(updateReturn({ id: returned.id, actorId: vendor, role: "vendor", event: "DENY", detail: "Rejected" }), /unavailable/);
+  assert.equal(await updateReturn({ id: returned.id, actorId: buyer, role: "customer", event: "TRACK", detail: "RETURN-123" }), true);
+  assert.equal(await updateReturn({ id: returned.id, actorId: vendor, role: "vendor", event: "RECEIVE", detail: "Received" }), true);
+  assert.equal(await prisma.fulfillmentNotice.count({ where: { key: `shipment-${shipment.id}-delivered` } }), 1);
+});
+
+test("refund worker deduplicates customer refunds and failed recovery does not block completion", options, async () => {
+  const { executeRefund, executeReversal } = await import("../lib/refund-execution.ts");
+  for (const transferred of [false, true]) {
+    const { order, stripe, external, charge } = await fixture(transferred ? [4000] : [4000, 3200]);
+    const item = order.items[0];
+    const payable = order.transfers.find((entry) => entry.vendorId === item.vendorId);
+    await prisma.order.update({ where: { id: order.id }, data: { currency: "usd" } });
+    if (transferred) assert.equal(await processVendorTransfer(stripe, payable.id, policy), "transferred");
+    const shipment = await prisma.shipment.create({ data: {
+      orderId: order.id, vendorId: item.vendorId, status: "DELIVERED",
+      lines: { create: { orderItemId: item.id, quantity: 2 } },
+    } });
+    const returned = await prisma.returnRequest.create({ data: { orderId: order.id, status: "INSPECTED",
+      lines: { create: { orderItemId: item.id, shipmentId: shipment.id, quantity: 2 } } } });
+    const approved = await stageMerchandiseRefund({
+      orderId: order.id, orderItemId: item.id, quantity: transferred ? 1 : 2,
+      requestKey: returned.id, actorId: "admin", returnRequestId: returned.id,
+    });
+    let attempts = 0;
+    let saved;
+    stripe.refunds = {
+      create: async ({ amount, metadata }) => {
+        attempts++;
+        charge.amount_refunded = amount;
+        saved = { id: `re_${approved.id}`, amount, currency: "usd", payment_intent: order.stripePaymentId,
+          charge: charge.id, metadata, status: "succeeded" };
+        return saved;
+      },
+      retrieve: async () => saved,
+      async *list() { if (saved) yield saved; },
+    };
+    const outcomes = await Promise.all([executeRefund(stripe, approved.id), executeRefund(stripe, approved.id)]);
+    assert.ok(outcomes.includes("observed"));
+    assert.equal(attempts, 1);
+    assert.equal((await prisma.returnRequest.findUnique({ where: { id: returned.id } })).status, "REFUNDED");
+    assert.equal(await prisma.returnLedgerEntry.count({ where: { orderId: order.id } }), 3);
+    if (transferred) {
+      const reversal = await prisma.transferReversal.findFirstOrThrow({ where: { refundId: approved.id } });
+      assert.equal(external.length, 1);
+      stripe.transfers.createReversal = async () => { throw Object.assign(new Error("Insufficient"), { code: "balance_insufficient" }); };
+      assert.equal(await executeReversal(stripe, reversal.id), "retry");
+      assert.equal((await prisma.transferReversal.findUnique({ where: { id: reversal.id } })).status, "RECOVERY_REVIEW");
+      assert.equal((await prisma.vendorRecovery.findFirst({ where: { refundId: approved.id } })).status, "OUTSTANDING");
+      assert.equal((await prisma.orderRefund.findUnique({ where: { id: approved.id } })).status, "SUCCEEDED");
+    } else {
+      assert.equal((await prisma.vendorTransfer.findUnique({ where: { id: payable.id } })).amountCents, 0);
+      assert.equal(await prisma.vendorRecovery.count({ where: { refundId: approved.id } }), 0);
+      const other = order.transfers.find((entry) => entry.vendorId !== item.vendorId);
+      assert.equal((await prisma.vendorTransfer.findUnique({ where: { id: other.id } })).amountCents, 3200);
+    }
+  }
+});

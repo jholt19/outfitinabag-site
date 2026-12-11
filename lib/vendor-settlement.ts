@@ -172,7 +172,20 @@ export async function processVendorTransfer(
       }
     }
 
-    if (order.settlementRisk || order.stripeRefundedCents > 0) return finish("REVIEW", "ORDER_HAS_FINANCIAL_RISK");
+    if (!row.amountCents) return finish("REFUNDED", "NO_VENDOR_PROCEEDS");
+    if (order.settlementRisk) return finish("REVIEW", "ORDER_HAS_FINANCIAL_RISK");
+    if (order.stripeRefundedCents > 0) {
+      const refunds = await prisma.orderRefund.aggregate({
+        where: { orderId: order.id, status: "SUCCEEDED" },
+        _sum: { merchandiseCents: true, shippingCents: true, taxCents: true },
+      });
+      const total = (refunds._sum.merchandiseCents ?? 0) + (refunds._sum.shippingCents ?? 0) + (refunds._sum.taxCents ?? 0);
+      const recovery = await prisma.vendorRecovery.findFirst({
+        where: { vendorId: row.vendorId, status: "OUTSTANDING",
+          refundId: { in: (await prisma.orderRefund.findMany({ where: { orderId: order.id }, select: { id: true } })).map(({ id }) => id) } },
+      });
+      if (total !== order.stripeRefundedCents || recovery) return finish("REVIEW", "REFUND_RECONCILIATION_REQUIRED");
+    }
     if (await transfersSuspended(row.vendorId)) return finish("BLOCKED", "EMERGENCY_SUSPENSION", 5 * 60_000);
     if (await hasOpenReturn(order.id, row.vendorId)) return finish("BLOCKED", "OPEN_RETURN", 15 * 60_000);
     const terms = recordedPolicy(order.riskPolicy);
@@ -207,7 +220,7 @@ export async function processVendorTransfer(
         where: { id: order.id, stripePaymentId: intent.id }, data: { stripeFeeCents: balance.fee },
       });
     }
-    if (charge.disputed || charge.amount_refunded > 0 || charge.outcome?.risk_level === "highest" || charge.review) return finish("REVIEW", "SOURCE_CHARGE_HAS_FINANCIAL_RISK");
+    if (charge.disputed || charge.amount_refunded !== order.stripeRefundedCents || charge.outcome?.risk_level === "highest" || charge.review) return finish("REVIEW", "SOURCE_CHARGE_HAS_FINANCIAL_RISK");
 
     // Recheck the database after provider reads. Keep the original request immutable on retries.
     const amount = row.transferAmountCents ?? row.amountCents;
@@ -216,8 +229,8 @@ export async function processVendorTransfer(
     }
     const prepared = await prisma.vendorTransfer.updateMany({
       where: {
-        id, leaseToken: token, leaseUntil: { gt: new Date() },
-        order: { settlementRisk: null, stripeRefundedCents: 0, status: "paid" },
+        id, leaseToken: token, amountCents: row.amountCents, leaseUntil: { gt: new Date() },
+        order: { settlementRisk: null, stripeRefundedCents: order.stripeRefundedCents, status: "paid" },
         vendor: { stripeAccountId: target, settlementSuspended: false },
       },
       data: {
