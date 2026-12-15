@@ -1,15 +1,17 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ownedVendor } from "@/lib/authorization";
-import { isSupportedImage } from "@/lib/image-upload";
+import { isSupportedImage, previewImageUpload, isPreviewImageUpload } from "@/lib/image-upload";
 import { auth } from "@clerk/nextjs/server";
 import { v2 as cloudinary } from "cloudinary";
 
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET,
-});
+if (!isPreviewImageUpload()) {
+  cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET,
+  });
+}
 
 export async function POST(req: Request) {
   try {
@@ -37,6 +39,10 @@ export async function POST(req: Request) {
         { error: "Choose a JPEG, PNG, WebP, or AVIF image no larger than 5 MB" },
         { status: 400 }
       );
+    }
+
+    if (isPreviewImageUpload()) {
+      return NextResponse.json({ url: previewImageUpload.secure_url });
     }
 
     const bytes = await file.arrayBuffer();

@@ -17,3 +17,18 @@ export function isOwnedCloudinaryImage(input: string, cloudName?: string) {
     return false;
   }
 }
+
+export const previewImageUpload = {
+  secure_url: "/outfits/cas-1.jpg",
+  public_id: "preview-fixture",
+};
+
+export function isPreviewImageUpload() {
+  return process.env.VERCEL_ENV === "preview";
+}
+
+export function isBundleUploadSource(input: string) {
+  return isPreviewImageUpload()
+    ? input === previewImageUpload.secure_url
+    : isOwnedCloudinaryImage(input, process.env.CLOUDINARY_CLOUD_NAME);
+}

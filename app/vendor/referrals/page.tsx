@@ -1,3 +1,4 @@
+import { marketplaceSiteOrigin } from "@/lib/preview-isolation";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 
@@ -6,10 +7,7 @@ import { prisma } from "@/lib/prisma";
 export const dynamic = "force-dynamic";
 
 function siteUrl() {
-  return (
-    process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "") ||
-    "https://www.outfitinabag.com"
-  );
+  return marketplaceSiteOrigin("https://www.outfitinabag.com");
 }
 
 export default async function VendorReferralsPage() {

@@ -1,3 +1,4 @@
+import { marketplaceEmailSender, marketplaceSiteOrigin } from "@/lib/preview-isolation";
 import { NextResponse } from "next/server";
 import { Resend } from "resend";
 
@@ -51,9 +52,7 @@ export async function POST(req: Request, { params }: RouteContext) {
     try {
       if (status === "approved") {
         await resend.emails.send({
-          from:
-            process.env.EMAIL_FROM ||
-            "OutfitInABag <onboarding@resend.dev>",
+          from: marketplaceEmailSender("OutfitInABag <onboarding@resend.dev>"),
           to: vendor.email,
           subject: "Your OutfitInABag vendor account has been approved",
           html: `
@@ -62,7 +61,7 @@ export async function POST(req: Request, { params }: RouteContext) {
               <p>Your vendor account has been approved.</p>
               <p>You can now log in and begin creating bundles, managing inventory, and selling on OutfitInABag.</p>
               <p>
-                <a href="https://www.outfitinabag.com/vendor/dashboard"
+                <a href="${marketplaceSiteOrigin("https://www.outfitinabag.com")}/vendor/dashboard"
                    style="display:inline-block;background:#000;color:#fff;padding:12px 18px;border-radius:999px;text-decoration:none;font-weight:bold;">
                   Open Vendor Dashboard
                 </a>
@@ -74,9 +73,7 @@ export async function POST(req: Request, { params }: RouteContext) {
 
       if (status === "rejected") {
         await resend.emails.send({
-          from:
-            process.env.EMAIL_FROM ||
-            "OutfitInABag <onboarding@resend.dev>",
+          from: marketplaceEmailSender("OutfitInABag <onboarding@resend.dev>"),
           to: vendor.email,
           subject: "Update regarding your OutfitInABag vendor application",
           html: `

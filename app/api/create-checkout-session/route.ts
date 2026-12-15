@@ -1,3 +1,4 @@
+import { marketplaceSiteOrigin } from "@/lib/preview-isolation";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import type Stripe from "stripe";
 import { checkoutSnapshot, CheckoutUnavailable, createHeldSession, reserveCheckout } from "@/lib/checkout-holds";
@@ -10,8 +11,7 @@ import { shippingEncryptionReady } from "@/lib/shipping-address";
 export const runtime = "nodejs";
 
 function baseUrl() {
-  return process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "") ||
-    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000");
+  return marketplaceSiteOrigin((process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000"));
 }
 
 export async function POST(req: Request) {

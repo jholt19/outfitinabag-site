@@ -1,7 +1,8 @@
+import { marketplaceEmailSender } from "@/lib/preview-isolation";
 import { Resend } from "resend";
 
 const resendApiKey = process.env.RESEND_API_KEY;
-const emailFrom = process.env.EMAIL_FROM || "onboarding@resend.dev";
+const emailFrom = marketplaceEmailSender("onboarding@resend.dev");
 
 export const resend = resendApiKey ? new Resend(resendApiKey) : null;
 

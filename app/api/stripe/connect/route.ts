@@ -1,3 +1,4 @@
+import { marketplaceSiteOrigin } from "@/lib/preview-isolation";
 import { auth } from "@clerk/nextjs/server";
 import { ownedVendor } from "@/lib/authorization";
 import { checkoutSandbox } from "@/lib/checkout-sandbox";
@@ -7,15 +8,7 @@ import { prisma } from "@/lib/prisma";
 export const runtime = "nodejs";
 
 function getBaseUrl() {
-  if (process.env.NEXT_PUBLIC_SITE_URL) {
-    return process.env.NEXT_PUBLIC_SITE_URL.replace(/\/$/, "");
-  }
-
-  if (process.env.VERCEL_URL) {
-    return `https://${process.env.VERCEL_URL}`;
-  }
-
-  return "http://localhost:3000";
+  return marketplaceSiteOrigin((process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000"));
 }
 
 export async function POST(req: Request) {

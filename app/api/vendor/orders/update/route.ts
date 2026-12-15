@@ -1,3 +1,4 @@
+import { marketplaceEmailSender, marketplaceSiteOrigin } from "@/lib/preview-isolation";
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { Resend } from "resend";
@@ -44,7 +45,7 @@ function trackingLink(carrier?: string | null, tracking?: string | null) {
 
 function reviewLink(vendorId?: string | null) {
   const siteUrl =
-    process.env.NEXT_PUBLIC_SITE_URL || "https://www.outfitinabag.com";
+    marketplaceSiteOrigin("https://www.outfitinabag.com");
 
   if (!vendorId) return siteUrl;
 
@@ -156,9 +157,7 @@ export async function POST(req: Request) {
           : "";
 
       const result = await resend.emails.send({
-        from:
-          process.env.EMAIL_FROM ||
-          "OutfitInABag <onboarding@resend.dev>",
+        from: marketplaceEmailSender("OutfitInABag <onboarding@resend.dev>"),
         to: updatedItem.order.email!,
         subject:
           fulfillmentStatus === "DELIVERED"

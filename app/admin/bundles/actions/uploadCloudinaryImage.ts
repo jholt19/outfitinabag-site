@@ -1,17 +1,19 @@
 "use server";
 
 import { requireAdmin } from "@/lib/admin";
-import { isOwnedCloudinaryImage } from "@/lib/image-upload";
+import { isBundleUploadSource, previewImageUpload, isPreviewImageUpload } from "@/lib/image-upload";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { v2 as cloudinary } from "cloudinary";
 
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME!,
-  api_key: process.env.CLOUDINARY_API_KEY!,
-  api_secret: process.env.CLOUDINARY_API_SECRET!,
-});
+if (!isPreviewImageUpload()) {
+  cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME!,
+    api_key: process.env.CLOUDINARY_API_KEY!,
+    api_secret: process.env.CLOUDINARY_API_SECRET!,
+  });
+}
 
 export async function uploadCloudinaryImage(formData: FormData) {
   await requireAdmin();
@@ -20,11 +22,11 @@ export async function uploadCloudinaryImage(formData: FormData) {
 
   try {
     if (!bundleId) throw new Error("Missing bundle ID");
-    if (!isOwnedCloudinaryImage(imageUrl, process.env.CLOUDINARY_CLOUD_NAME)) throw new Error("Missing image URL");
+    if (!isBundleUploadSource(imageUrl)) throw new Error("Missing image URL");
 
-    const uploaded = await cloudinary.uploader.upload(imageUrl, {
-      folder: "outfitinabag/bundles",
-    });
+    const uploaded = isPreviewImageUpload()
+      ? previewImageUpload
+      : await cloudinary.uploader.upload(imageUrl, { folder: "outfitinabag/bundles" });
 
     await prisma.bundle.update({
       where: { id: bundleId },

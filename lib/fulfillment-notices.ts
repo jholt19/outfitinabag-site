@@ -1,3 +1,4 @@
+import { marketplaceEmailSender } from "@/lib/preview-isolation";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { resend } from "@/lib/emails";
@@ -28,7 +29,7 @@ export async function sendDueNotices(now = new Date()) {
     }
     try {
       const result = await resend.emails.send({
-        from: process.env.EMAIL_FROM || "onboarding@resend.dev", to: row.email,
+        from: marketplaceEmailSender("onboarding@resend.dev"), to: row.email,
         subject: "OutfitInABag account update",
         text: `${row.message}\n\nOpen your OutfitInABag account for details.`,
       }, { idempotencyKey: row.key });

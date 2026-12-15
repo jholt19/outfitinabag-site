@@ -19,3 +19,18 @@ export function requirePreviewDatabase(env: NodeJS.ProcessEnv) {
     throw new Error("Preview database target is not verified.");
   }
 }
+
+export function marketplaceSiteOrigin(fallback: string, env: NodeJS.ProcessEnv = process.env) {
+  if (env.VERCEL_ENV === "preview") {
+    const host = env.VERCEL_URL;
+    if (!host || !/^[a-z0-9-]+\.vercel\.app$/i.test(host)) {
+      throw new Error("Restricted Preview hostname is unavailable.");
+    }
+    return `https://${host}`;
+  }
+  return env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "") || fallback;
+}
+
+export function marketplaceEmailSender(fallback: string, env: NodeJS.ProcessEnv = process.env) {
+  return env.VERCEL_ENV === "preview" ? "onboarding@resend.dev" : env.EMAIL_FROM || fallback;
+}
