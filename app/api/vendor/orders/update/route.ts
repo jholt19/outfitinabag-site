@@ -1,3 +1,4 @@
+import { ownedVendor } from "@/lib/authorization";
 import { marketplaceEmailSender, marketplaceSiteOrigin } from "@/lib/preview-isolation";
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
@@ -62,9 +63,7 @@ export async function POST(req: Request) {
     }
 
     const vendor = await prisma.vendor.findFirst({
-      where: {
-        clerkUserId: userId,
-      },
+      where: ownedVendor(userId),
     });
 
     if (!vendor) {

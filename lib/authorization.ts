@@ -23,8 +23,19 @@ export function isAdminIdentity(user: Identity | null, allowlist = "") {
   );
 }
 
+export const approvedVendorStatus = { equals: "approved", mode: "insensitive" } as const;
+
+export function claimableVendor(vendorId: string, verifiedEmail: string) {
+  return {
+    id: vendorId,
+    email: { equals: verifiedEmail, mode: "insensitive" as const },
+    clerkUserId: null,
+    status: approvedVendorStatus,
+  };
+}
+
 export function ownedVendor(userId: string, vendorId?: string) {
-  return { clerkUserId: userId, ...(vendorId === undefined ? {} : { id: vendorId }) };
+  return { clerkUserId: userId, status: approvedVendorStatus, ...(vendorId === undefined ? {} : { id: vendorId }) };
 }
 
 export function ownedOrder(userId: string, orderId?: string) {

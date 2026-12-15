@@ -25,6 +25,7 @@ export async function POST(req: Request) {
         website: website || null,
         instagram: instagram || null,
         products,
+        status: "PENDING",
       },
     });
 

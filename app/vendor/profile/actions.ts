@@ -1,5 +1,7 @@
 "use server";
 
+import { ownedVendor } from "@/lib/authorization";
+
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 
@@ -13,9 +15,7 @@ export async function updateVendorProfile(formData: FormData) {
   }
 
   const vendor = await prisma.vendor.findFirst({
-    where: {
-      clerkUserId: userId,
-    },
+    where: ownedVendor(userId),
   });
 
   if (!vendor) {

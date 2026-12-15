@@ -1,3 +1,4 @@
+import { ownedVendor } from "@/lib/authorization";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
@@ -7,7 +8,7 @@ import { centsLabel } from "@/lib/marketplace-ledger";
 export default async function VendorFinances() {
   const { userId } = await auth();
   if (!userId) redirect("/account");
-  const vendor = await prisma.vendor.findUnique({ where: { clerkUserId: userId }, select: { id: true } });
+  const vendor = await prisma.vendor.findUnique({ where: ownedVendor(userId), select: { id: true } });
   if (!vendor) redirect("/vendor/dashboard");
 
   const [transfers, recovery] = await Promise.all([

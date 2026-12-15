@@ -1,3 +1,4 @@
+import { ownedVendor } from "@/lib/authorization";
 import { auth } from "@clerk/nextjs/server";
 import { getAdmin } from "@/lib/admin";
 import { prisma } from "@/lib/prisma";
@@ -10,7 +11,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const row = await prisma.returnRequest.findFirst({
     where: { id, ...(admin ? {} : { OR: [
       { order: { clerkUserId: userId } },
-      { lines: { some: {}, every: { shipmentLine: { shipment: { vendor: { clerkUserId: userId } } } } } },
+      { lines: { some: {}, every: { shipmentLine: { shipment: { vendor: ownedVendor(userId) } } } } },
     ] }) },
     select: { evidence: true, evidenceType: true },
   });

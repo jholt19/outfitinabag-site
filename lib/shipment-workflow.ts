@@ -1,3 +1,4 @@
+import { ownedVendor } from "@/lib/authorization";
 import { prisma } from "@/lib/prisma";
 import { queueNotice } from "@/lib/fulfillment-notices";
 
@@ -6,7 +7,7 @@ export async function shipItem(vendorUserId: string, itemId: string, quantity: n
       !/^[A-Z0-9-]{4,80}$/i.test(trackingNumber)) throw new Error("Enter valid shipment details.");
   return prisma.$transaction(async (tx) => {
     const item = await tx.orderItem.findFirst({
-      where: { id: itemId, vendor: { clerkUserId: vendorUserId }, order: { status: "paid" } },
+      where: { id: itemId, vendor: ownedVendor(vendorUserId), order: { status: "paid" } },
       include: { order: true },
     });
     if (!item) throw new Error("Item not found.");

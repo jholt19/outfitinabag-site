@@ -1,3 +1,4 @@
+import { ownedVendor } from "@/lib/authorization";
 import { marketplaceSiteOrigin } from "@/lib/preview-isolation";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
@@ -29,7 +30,7 @@ export default async function VendorReferralsPage() {
   }
 
   const vendor = await prisma.vendor.findFirst({
-    where: { clerkUserId: userId },
+    where: ownedVendor(userId),
     include: {
       referralsSent: {
         include: {

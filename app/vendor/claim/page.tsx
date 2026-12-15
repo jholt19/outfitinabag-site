@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { auth, currentUser } from "@clerk/nextjs/server";
 
-import { verifiedPrimaryEmail } from "@/lib/authorization";
+import { claimableVendor, verifiedPrimaryEmail } from "@/lib/authorization";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
@@ -174,17 +174,25 @@ export default async function ClaimVendorPage() {
     );
   }
 
+  if (!email || vendor.status.toLowerCase() !== "approved") {
+    return (
+      <main className="mx-auto max-w-3xl px-4 py-12">
+        <section className="rounded-[32px] border border-black/10 bg-white p-8">
+          <h1 className="text-3xl font-semibold">Vendor approval required.</h1>
+          <p className="mt-4 text-neutral-600">
+            An administrator must approve your vendor account before you can claim it.
+          </p>
+        </section>
+      </main>
+    );
+  }
+
   const claim = await prisma.vendor.updateMany({
-    where: {
-      id: vendor.id,
-      clerkUserId: null,
-    },
-    data: {
-      clerkUserId: userId,
-    },
+    where: claimableVendor(vendor.id, email),
+    data: { clerkUserId: userId },
   });
 
-  if (!claim.count) return <p>Vendor account already claimed.</p>;
+  if (!claim.count) return <p>Vendor account is no longer available to claim.</p>;
   const claimedVendor = vendor;
 
   return (
@@ -212,19 +220,12 @@ export default async function ClaimVendorPage() {
           <div className="mt-4">{statusBadge(claimedVendor.status)}</div>
         </div>
 
-        {claimedVendor.status.toLowerCase() === "approved" ? (
-          <Link
-            href="/vendor/dashboard"
-            className="mt-8 inline-flex rounded-full bg-black px-6 py-4 text-sm font-semibold text-white"
-          >
-            Go to Vendor Dashboard
-          </Link>
-        ) : (
-          <div className="mt-8 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm leading-6 text-amber-800">
-            Your vendor account is connected, but it is still waiting for admin
-            approval. You will receive an email once approved.
-          </div>
-        )}
+        <Link
+          href="/vendor/dashboard"
+          className="mt-8 inline-flex rounded-full bg-black px-6 py-4 text-sm font-semibold text-white"
+        >
+          Go to Vendor Dashboard
+        </Link>
       </section>
     </main>
   );

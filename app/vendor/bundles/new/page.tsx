@@ -1,3 +1,4 @@
+import { ownedVendor } from "@/lib/authorization";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import Link from "next/link";
@@ -9,7 +10,7 @@ export const dynamic = "force-dynamic";
 export default async function VendorNewBundlePage() {
   const { userId } = await auth();
   if (!userId) redirect("/account");
-  const vendor = await prisma.vendor.findUnique({ where: { clerkUserId: userId } });
+  const vendor = await prisma.vendor.findUnique({ where: ownedVendor(userId) });
   if (!vendor) redirect("/vendor/claim");
 
   return (

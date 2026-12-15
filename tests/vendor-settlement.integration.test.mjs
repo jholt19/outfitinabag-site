@@ -398,3 +398,34 @@ test("recovery proposals serialize, respect the cap, and never reduce a payable"
     else process.env.MARKETPLACE_RECOVERY_PLAN_CAP_BPS = prior;
   }
 });
+
+test("claim requires current approval, the matching verified email, and an unclaimed record", options, async () => {
+  const { claimableVendor } = await import("../lib/authorization.ts");
+  const email = `claim-${crypto.randomUUID()}@test.invalid`;
+  const vendor = await prisma.vendor.create({ data: { email, name: "Claim test", status: "PENDING" } });
+  const claimant = `claimant-${crypto.randomUUID()}`;
+  const claim = (verifiedEmail, clerkUserId = claimant) => prisma.vendor.updateMany({
+    where: claimableVendor(vendor.id, verifiedEmail),
+    data: { clerkUserId },
+  });
+
+  assert.equal((await claim(email)).count, 0);
+  await prisma.vendor.update({ where: { id: vendor.id }, data: { status: "rejected" } });
+  assert.equal((await claim(email)).count, 0);
+  await prisma.vendor.update({ where: { id: vendor.id }, data: { status: "APPROVED" } });
+  assert.equal((await claim("other-vendor@test.invalid")).count, 0);
+  assert.equal((await claim(email)).count, 1);
+  assert.equal((await claim(email, "other-user")).count, 0);
+  assert.equal((await prisma.vendor.findUniqueOrThrow({ where: { id: vendor.id } })).clerkUserId, claimant);
+});
+
+test("vendor approval revoked during provider reads stops transfer creation", options, async () => {
+  const { vendors, order, stripe, sends } = await fixture([4000]);
+  const retrieve = stripe.paymentIntents.retrieve;
+  stripe.paymentIntents.retrieve = async () => {
+    await prisma.vendor.update({ where: { id: vendors[0].id }, data: { status: "rejected" } });
+    return retrieve();
+  };
+  assert.equal(await processVendorTransfer(stripe, order.transfers[0].id, policy), "review");
+  assert.equal(sends.length, 0);
+});

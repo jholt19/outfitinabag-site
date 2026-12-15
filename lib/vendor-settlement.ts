@@ -1,3 +1,4 @@
+import { approvedVendorStatus } from "@/lib/authorization";
 import { randomUUID } from "node:crypto";
 import type Stripe from "stripe";
 import { prisma } from "@/lib/prisma";
@@ -232,7 +233,7 @@ export async function processVendorTransfer(
       where: {
         id, leaseToken: token, amountCents: row.amountCents, leaseUntil: { gt: new Date() },
         order: { settlementRisk: null, stripeRefundedCents: order.stripeRefundedCents, status: "paid" },
-        vendor: { stripeAccountId: target, settlementSuspended: false },
+        vendor: { stripeAccountId: target, settlementSuspended: false, status: approvedVendorStatus },
       },
       data: {
         sourceChargeId: charge.id, destinationAccountId: target, transferGroup: group,

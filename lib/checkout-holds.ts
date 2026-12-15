@@ -101,7 +101,10 @@ export async function reserveCheckout(input: {
       }
       for (const vendorId of [...vendorGross.keys()].sort()) {
         await tx.$queryRaw`SELECT id FROM "Vendor" WHERE id = ${vendorId} FOR UPDATE`;
-        const vendor = await tx.vendor.findUniqueOrThrow({ where: { id: vendorId }, select: { salesLimitCents: true } });
+        const vendor = await tx.vendor.findUniqueOrThrow({ where: { id: vendorId }, select: { salesLimitCents: true, status: true } });
+        if (vendor.status.toLowerCase() !== "approved") {
+          throw new CheckoutUnavailable("A vendor cannot accept payments.");
+        }
         const grossCents = vendorGross.get(vendorId)!;
         if (vendor.salesLimitCents !== null) {
           const exposure = await tx.checkoutVendorExposure.aggregate({

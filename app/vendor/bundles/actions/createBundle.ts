@@ -1,5 +1,7 @@
 "use server";
 
+import { ownedVendor } from "@/lib/authorization";
+
 import { auth } from "@clerk/nextjs/server";
 import { BundleTier, Occasion } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -8,7 +10,7 @@ import { redirect } from "next/navigation";
 export async function vendorCreateBundle(formData: FormData) {
   const { userId } = await auth();
   if (!userId) throw new Error("Sign in required.");
-  const vendor = await prisma.vendor.findUnique({ where: { clerkUserId: userId } });
+  const vendor = await prisma.vendor.findUnique({ where: ownedVendor(userId) });
   if (!vendor) throw new Error("Vendor account required.");
   const vendorId = vendor.id;
   const title = String(formData.get("title") || "").trim();

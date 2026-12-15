@@ -42,7 +42,7 @@ after(async () => prisma?.$disconnect());
 
 async function bundle(stock = 1) {
   const id = crypto.randomUUID();
-  const vendor = await prisma.vendor.create({ data: { email: `${id}@test.invalid`, name: "Vendor" } });
+  const vendor = await prisma.vendor.create({ data: { email: `${id}@test.invalid`, name: "Vendor", status: "approved" } });
   return prisma.bundle.create({
     data: {
       vendorId: vendor.id, title: "Outfit", description: "Fixture", price: 5000,
@@ -291,4 +291,14 @@ test("concurrent checkouts cannot exceed a vendor's rolling gross sales cap", se
   assert.equal((await prisma.bundle.findUnique({ where: { id: product.id } })).reservedStock, 1);
   await releaseCheckout(winner.id, `cs_cap_${winner.id}`);
   assert.ok(await reserveCheckout(input(product.id)));
+});
+
+test("unapproved vendors cannot reserve published inventory for checkout", settings, async () => {
+  const product = await bundle();
+  for (const status of ["pending", "rejected"]) {
+    await prisma.vendor.update({ where: { id: product.vendorId }, data: { status } });
+    await assert.rejects(reserveCheckout(input(product.id)), /cannot accept payments/);
+    const current = await prisma.bundle.findUniqueOrThrow({ where: { id: product.id } });
+    assert.equal(current.reservedStock, 0);
+  }
 });

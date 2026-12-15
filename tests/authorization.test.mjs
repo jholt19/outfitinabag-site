@@ -26,7 +26,7 @@ test("admin requires the verified primary identity on the allowlist", () => {
 
 test("explicit object IDs stay scoped to the signed-in owner", () => {
   assert.deepEqual(ownedVendor("vendor-a-clerk", "vendor-b"), {
-    id: "vendor-b", clerkUserId: "vendor-a-clerk",
+    id: "vendor-b", clerkUserId: "vendor-a-clerk", status: { equals: "approved", mode: "insensitive" },
   });
   assert.deepEqual(ownedOrder("customer-a", "order-b"), {
     id: "order-b", clerkUserId: "customer-a",

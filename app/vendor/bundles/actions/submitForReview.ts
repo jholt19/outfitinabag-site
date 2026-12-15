@@ -1,5 +1,7 @@
 "use server";
 
+import { ownedVendor } from "@/lib/authorization";
+
 import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
@@ -12,7 +14,7 @@ export async function submitBundleForReview(formData: FormData) {
   if (!bundleId) return;
 
   await prisma.bundle.updateMany({
-    where: { id: bundleId, vendor: { clerkUserId: userId } },
+    where: { id: bundleId, vendor: ownedVendor(userId) },
     data: { submittedForReview: true },
   });
 

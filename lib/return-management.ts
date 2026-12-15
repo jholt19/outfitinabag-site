@@ -1,3 +1,4 @@
+import { ownedVendor } from "@/lib/authorization";
 import { prisma } from "@/lib/prisma";
 import { queueNotice } from "@/lib/fulfillment-notices";
 
@@ -15,7 +16,7 @@ export async function updateReturn(input: {
     const row = await tx.returnRequest.findFirst({
       where: { id: input.id,
         ...(role === "customer" ? { order: { clerkUserId: input.actorId } } : {}),
-        ...(role === "vendor" ? { lines: { some: {}, every: { shipmentLine: { shipment: { vendor: { clerkUserId: input.actorId } } } } } } : {}) },
+        ...(role === "vendor" ? { lines: { some: {}, every: { shipmentLine: { shipment: { vendor: ownedVendor(input.actorId) } } } } } : {}) },
       include: { order: true },
     });
     if (!row) throw new Error("Return not found.");

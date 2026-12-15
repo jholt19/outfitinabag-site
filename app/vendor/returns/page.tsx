@@ -1,3 +1,4 @@
+import { ownedVendor } from "@/lib/authorization";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
@@ -8,7 +9,7 @@ import { updateReturn } from "@/lib/return-management";
 
 async function vendorUser() {
   const { userId } = await auth();
-  if (!userId || !await prisma.vendor.findUnique({ where: { clerkUserId: userId }, select: { id: true } })) redirect("/account");
+  if (!userId || !await prisma.vendor.findUnique({ where: ownedVendor(userId), select: { id: true } })) redirect("/account");
   return userId;
 }
 
@@ -31,11 +32,11 @@ async function recordReturn(form: FormData) {
 export default async function VendorReturns() {
   const userId = await vendorUser();
   const [items, returns] = await Promise.all([
-    prisma.orderItem.findMany({ where: { vendor: { clerkUserId: userId }, order: { status: "paid" } },
+    prisma.orderItem.findMany({ where: { vendor: ownedVendor(userId), order: { status: "paid" } },
       select: { id: true, title: true, quantity: true, order: { select: { orderNumber: true } },
         shipmentLines: { select: { quantity: true, shipment: { select: { id: true, status: true, trackingNumber: true } } } } },
       orderBy: { createdAt: "desc" }, take: 100 }),
-    prisma.returnRequest.findMany({ where: { lines: { some: {}, every: { shipmentLine: { shipment: { vendor: { clerkUserId: userId } } } } } },
+    prisma.returnRequest.findMany({ where: { lines: { some: {}, every: { shipmentLine: { shipment: { vendor: ownedVendor(userId) } } } } },
       select: { id: true, status: true, reason: true, returnTracking: true, shipBy: true, inspection: true, evidenceType: true,
         lines: { select: { quantity: true, shipmentLine: { select: { orderItem: { select: { title: true } } } } } } },
       orderBy: { requestedAt: "desc" }, take: 100 }),
