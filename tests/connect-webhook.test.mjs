@@ -44,5 +44,21 @@ test("Connect uses its own signature and refreshes only the matching sandbox acc
   assert.equal((await send({ ...event, account: "acct_other" })).status, 400);
   assert.deepEqual(refreshed, []);
   assert.equal((await send(event)).status, 200);
-  assert.deepEqual(refreshed, ["acct_fixture"]);
+  assert.equal((await send(event)).status, 200);
+  assert.deepEqual(refreshed, ["acct_fixture", "acct_fixture"]);
+});
+
+test("readiness flags preserve independent Stripe capabilities", async () => {
+  const { connectCapabilityFlags } = await import("../lib/connect-capabilities.ts");
+  assert.deepEqual(connectCapabilityFlags({
+    details_submitted: true,
+    charges_enabled: false,
+    payouts_enabled: false,
+    capabilities: { transfers: "active" },
+  }), {
+    stripeTransfersActive: true,
+    stripeChargesEnabled: false,
+    stripePayoutsEnabled: false,
+    stripeOnboardingDone: true,
+  });
 });

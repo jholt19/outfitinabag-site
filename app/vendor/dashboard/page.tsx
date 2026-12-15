@@ -1,4 +1,6 @@
 import { ownedVendor } from "@/lib/authorization";
+import { checkoutSandbox } from "@/lib/checkout-sandbox";
+import { connectCapabilityFlags, refreshConnectCapabilities } from "@/lib/connect-capabilities";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 
@@ -27,7 +29,7 @@ function statusBadge(label: string, active: boolean) {
   );
 }
 
-export default async function VendorDashboardPage() {
+export default async function VendorDashboardPage({ searchParams }: PageProps<"/vendor/dashboard">) {
   const { userId } = await auth();
 
   if (!userId) {
@@ -69,6 +71,20 @@ export default async function VendorDashboardPage() {
         </section>
       </main>
     );
+  }
+
+  const { stripe: stripeAction } = await searchParams;
+  const stripe = checkoutSandbox();
+  let readiness = selectedVendor;
+  let refreshFailed = false;
+  if (stripe && selectedVendor.stripeAccountId &&
+      (stripeAction === "connected" || stripeAction === "refresh")) {
+    try {
+      const account = await refreshConnectCapabilities(stripe, selectedVendor.stripeAccountId);
+      readiness = { ...selectedVendor, ...connectCapabilityFlags(account) };
+    } catch {
+      refreshFailed = true;
+    }
   }
 
   const vendorId = selectedVendor.id;
@@ -226,11 +242,19 @@ export default async function VendorDashboardPage() {
 
         <div className="mt-5 flex flex-wrap gap-2">
           {statusBadge("Account Connected", !!selectedVendor.stripeAccountId)}
-          {statusBadge("Onboarding Done", selectedVendor.stripeOnboardingDone)}
-          {statusBadge("Charges Enabled", selectedVendor.stripeChargesEnabled)}
-          {statusBadge("Payouts Enabled", selectedVendor.stripePayoutsEnabled)}
-            {statusBadge("Transfers Enabled", selectedVendor.stripeTransfersActive)}
+          {statusBadge("Onboarding Done", readiness.stripeOnboardingDone)}
+          {statusBadge("Charges Enabled", readiness.stripeChargesEnabled)}
+          {statusBadge("Payouts Enabled", readiness.stripePayoutsEnabled)}
+          {statusBadge("Transfers Enabled", readiness.stripeTransfersActive)}
         </div>
+        {stripe && selectedVendor.stripeAccountId && (
+          <Link href="/vendor/dashboard?stripe=refresh" prefetch={false} className="mt-4 inline-block text-sm underline">
+            Refresh Stripe status
+          </Link>
+        )}
+        {refreshFailed && <p role="status" className="mt-2 text-sm text-amber-800">
+          Stripe status could not be refreshed. Showing the last saved status.
+        </p>}
       </section>
 
       <section className="mt-8 grid gap-4 md:grid-cols-4">
