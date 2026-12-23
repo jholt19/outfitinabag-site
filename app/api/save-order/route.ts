@@ -2,8 +2,18 @@ import { auth } from "@clerk/nextjs/server";
 import Stripe from "stripe";
 import { checkoutSandbox } from "@/lib/checkout-sandbox";
 import { finalizeOrder, isFulfillable } from "@/lib/finalize-order";
+import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
+
+function orderStatus(order: { id: string; orderNumber: number | null; status: string | null }) {
+  if (order.status === "paid" || order.status === "paid_exception") {
+    return Response.json({
+      ok: true, orderId: order.id, orderNumber: order.orderNumber, needsReview: order.status === "paid_exception",
+    });
+  }
+  return Response.json({ pending: true }, { status: 202 });
+}
 
 export async function POST(req: Request) {
   const { userId } = await auth();
@@ -16,10 +26,16 @@ export async function POST(req: Request) {
     return Response.json({ error: "Missing or invalid checkout session" }, { status: 400 });
   }
 
-  const stripe = checkoutSandbox();
-  if (!stripe) return Response.json({ error: "Checkout is unavailable" }, { status: 503 });
-
   try {
+    const existing = await prisma.order.findFirst({
+      where: { stripeSessionId: sessionId, clerkUserId: userId },
+      select: { id: true, orderNumber: true, status: true },
+    });
+    if (existing) return orderStatus(existing);
+
+    const stripe = checkoutSandbox();
+    if (!stripe) return Response.json({ error: "Checkout is unavailable" }, { status: 503 });
+
     const session = await stripe.checkout.sessions.retrieve(sessionId, {
       expand: ["payment_intent"],
     });
@@ -27,11 +43,11 @@ export async function POST(req: Request) {
       return Response.json({ error: "Checkout not found" }, { status: 404 });
     }
     if (!isFulfillable(session)) {
-      return Response.json({ error: "Payment is pending" }, { status: 409 });
+      return Response.json({ pending: true }, { status: 202 });
     }
 
     const order = await finalizeOrder(stripe, session);
-    return Response.json({ ok: true, orderId: order.id, orderNumber: order.orderNumber, needsReview: order.status === "paid_exception" });
+    return orderStatus(order);
   } catch (error) {
     if (error instanceof Stripe.errors.StripeInvalidRequestError && error.code === "resource_missing") {
       return Response.json({ error: "Checkout not found" }, { status: 404 });
