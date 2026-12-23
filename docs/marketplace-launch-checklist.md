@@ -15,6 +15,12 @@ Reuse the existing GitHub repository and stacked branches, Prisma migrations, Ve
    Preview uses a bundled image fixture for authenticated upload flows while Cloudinary isolation is unavailable on the Free plan. Keep all Cloudinary credentials out of Preview. For the admin bundle upload, enter `/outfits/cas-1.jpg` in the image URL field. Vendor profile uploads accept a supported image file and return the fixture. Live Cloudinary upload verification is pending an isolated product environment.
 7. **Carrier and scheduler.** Approve a carrier sandbox account and configure a bridge into the existing signed carrier adapter with `MARKETPLACE_CARRIER_WEBHOOK_SECRET`. Schedule Preview-only calls to `/api/jobs/checkout`, `/api/jobs/settlement`, `/api/jobs/returns`, and `/api/jobs/reconciliation` with a dedicated `CRON_SECRET`. Monitor unmatched fees, transfer and refund exceptions, notice delivery, and recovery records. A scheduler tier, email domain and carrier account may be needed depending on available plans. No purchases were made.
 
+## Preview market timezone verification
+
+- [x] Configured `MARKETPLACE_MARKET_TIME_ZONE=America/Chicago` on the restricted marketplace Preview branch.
+- [x] Verified a new unpaid Stripe sandbox hold recorded `America/Chicago` with no order created. Existing Order #1001 retained its recorded UTC policy.
+- [x] Verified Chicago midnight at both daylight-saving transitions, including the inclusive day-14 return window and day-15 settlement boundary.
+
 ## Shipping provider comparison
 
 | Provider | Coverage and marketplace use | Tracking and verification | Sandbox and pricing |

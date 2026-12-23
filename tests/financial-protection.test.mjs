@@ -34,3 +34,12 @@ test("Chicago purchase terms preserve local midnight across DST without changing
   assert.equal(canRequestReturn(delivered, finalLocalHour, 14, "America/Chicago"), true);
   assert.equal(canRequestReturn(delivered, finalLocalHour, 14), false);
 });
+
+test("Chicago spring-forward keeps the return cutoff and day-15 release at local midnight", async () => {
+  const { marketDayStart } = await import("../lib/financial-policy.ts");
+  const delivered = new Date("2026-03-01T18:00:00Z");
+  const cutoff = marketDayStart(delivered, 15, "America/Chicago");
+  assert.equal(cutoff.toISOString(), "2026-03-16T05:00:00.000Z");
+  assert.equal(canRequestReturn(delivered, new Date(cutoff.getTime() - 1), 14, "America/Chicago"), true);
+  assert.equal(canRequestReturn(delivered, cutoff, 14, "America/Chicago"), false);
+});

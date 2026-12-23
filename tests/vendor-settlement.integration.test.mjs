@@ -189,6 +189,19 @@ test("refunds reserve quantities, stage one reversal, and disputes hold settleme
   };
   assert.equal(await reconcileTransfer(stripe, external[0].id), "partial_reversal");
   assert.equal((await prisma.transferReversal.findUnique({ where: { id: reversal.id } })).status, "SUCCEEDED");
+  assert.equal(await reconcileTransfer(stripe, external[0].id), "partial_reversal");
+  const journal = await prisma.$queryRaw`
+    SELECT kind, count(*)::int AS entries, sum("amountCents")::int AS cents
+    FROM "MarketplaceJournal" WHERE "orderId" = ${order.id}
+      AND kind IN ('CUSTOMER_REFUND','COMMISSION_REFUNDED','VENDOR_ENTITLEMENT_REFUNDED','TRANSFER_REVERSED')
+    GROUP BY kind ORDER BY kind
+  `;
+  assert.deepEqual(journal, [
+    { kind: "COMMISSION_REFUNDED", entries: 1, cents: 500 },
+    { kind: "CUSTOMER_REFUND", entries: 1, cents: 2500 },
+    { kind: "TRANSFER_REVERSED", entries: 1, cents: 2000 },
+    { kind: "VENDOR_ENTITLEMENT_REFUNDED", entries: 1, cents: 2000 },
+  ]);
 
   stripe.disputes = { retrieve: async (id) => ({
     id, charge: charge.id, payment_intent: order.stripePaymentId, amount: 500, currency: "usd", status: "needs_response",
@@ -361,6 +374,11 @@ test("refund worker deduplicates customer refunds and failed recovery does not b
       assert.equal(await executeReversal(stripe, reversal.id), "retry");
       assert.equal((await prisma.transferReversal.findUnique({ where: { id: reversal.id } })).status, "RECOVERY_REVIEW");
       assert.equal((await prisma.vendorRecovery.findFirst({ where: { refundId: approved.id } })).status, "OUTSTANDING");
+      const recovery = await prisma.$queryRaw`
+        SELECT count(*)::int AS entries, sum("amountCents")::int AS cents
+        FROM "MarketplaceJournal" WHERE "orderId" = ${order.id} AND kind = 'VENDOR_RECOVERY_OUTSTANDING'
+      `;
+      assert.deepEqual(recovery, [{ entries: 1, cents: 2000 }]);
       assert.equal((await prisma.orderRefund.findUnique({ where: { id: approved.id } })).status, "SUCCEEDED");
     } else {
       assert.equal((await prisma.vendorTransfer.findUnique({ where: { id: payable.id } })).amountCents, 0);
@@ -470,4 +488,38 @@ test("two vendors receive independent settlement dates after carrier delivery", 
     assert.equal(saved.stripeTransferId, null);
   }
   assert.equal(sends.length, 0);
+});
+
+test("a return holds only its own vendor when both carrier deliveries reach day fifteen", options, async () => {
+  const { order, vendors, stripe, sends } = await fixture();
+  const { marketDayStart } = await import("../lib/financial-policy.ts");
+  const deliveredAt = new Date(order.createdAt.getTime() + 1000);
+  await prisma.order.update({ where: { id: order.id }, data: {
+    riskPolicy: { version: 1, returnDays: 14, returnShipDays: 7, settlementDays: 15,
+      reserveBps: 1000, reserveDays: 90, reserveEnabled: false, marketTimeZone: "America/Chicago" },
+  } });
+  const secondItem = await prisma.orderItem.create({ data: {
+    orderId: order.id, vendorId: vendors[1].id, title: "Second vendor item", quantity: 1,
+  } });
+  const [firstShipment] = await Promise.all([order.items[0], secondItem].map((item) =>
+    prisma.shipment.create({ data: {
+      orderId: order.id, vendorId: item.vendorId, status: "DELIVERED",
+      deliveredAt, carrierVerifiedAt: deliveredAt,
+      lines: { create: { orderItemId: item.id, quantity: item.quantity } },
+    } })));
+  await prisma.returnRequest.create({ data: {
+    orderId: order.id,
+    lines: { create: { shipmentId: firstShipment.id, orderItemId: order.items[0].id, quantity: 1 } },
+  } });
+
+  const first = order.transfers.find(({ vendorId }) => vendorId === vendors[0].id);
+  const second = order.transfers.find(({ vendorId }) => vendorId === vendors[1].id);
+  const boundary = marketDayStart(deliveredAt, 15, "America/Chicago");
+  assert.equal(await processVendorTransfer(stripe, second.id, policy, new Date(boundary.getTime() - 1)), "pending");
+  assert.equal(sends.length, 0);
+
+  assert.equal(await processVendorTransfer(stripe, first.id, policy, boundary), "blocked");
+  assert.equal((await prisma.vendorTransfer.findUniqueOrThrow({ where: { id: first.id } })).lastErrorCode, "OPEN_RETURN");
+  assert.equal(await processVendorTransfer(stripe, second.id, policy, boundary), "transferred");
+  assert.deepEqual(sends.map(({ params }) => [params.destination, params.amount]), [[vendors[1].stripeAccountId, 3200]]);
 });
