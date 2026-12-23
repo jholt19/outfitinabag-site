@@ -174,6 +174,7 @@ export default async function OrderTrackingPage({
         <div className="mt-6 grid gap-5">
           {order.items.map((item) => {
             const url = trackingUrl(item.trackingCarrier, item.trackingNumber);
+            const image = item.image ?? item.bundle?.image;
 
             return (
               <div
@@ -182,10 +183,10 @@ export default async function OrderTrackingPage({
               >
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="flex gap-4">
-                    {item.image ? (
+                    {image ? (
                       <div className="relative h-20 w-20 overflow-hidden rounded-2xl bg-white">
                         <Image
-                          src={item.image}
+                          src={image}
                           alt={item.title}
                           fill
                           className="object-cover"

@@ -429,3 +429,45 @@ test("vendor approval revoked during provider reads stops transfer creation", op
   assert.equal(await processVendorTransfer(stripe, order.transfers[0].id, policy), "review");
   assert.equal(sends.length, 0);
 });
+
+test("two vendors receive independent settlement dates after carrier delivery", options, async () => {
+  const { order, vendors, stripe, sends } = await fixture();
+  const { verifyDelivery } = await import("../lib/shipment-workflow.ts");
+  const { marketDayStart } = await import("../lib/financial-policy.ts");
+  const day = 24 * 60 * 60_000;
+  const now = new Date();
+  const shippedAt = new Date(now.getTime() - 4 * day);
+  const dates = [new Date(now.getTime() - 3 * day), new Date(now.getTime() - 2 * day)];
+  await prisma.order.update({ where: { id: order.id }, data: {
+    createdAt: shippedAt,
+    riskPolicy: { version: 1, returnDays: 14, returnShipDays: 7, settlementDays: 15,
+      reserveBps: 1000, reserveDays: 90, reserveEnabled: false, marketTimeZone: "UTC" },
+  } });
+  const second = await prisma.orderItem.create({ data: {
+    orderId: order.id, vendorId: vendors[1].id, title: "Second vendor shipment", quantity: 1,
+  } });
+  const shipments = await Promise.all([order.items[0], second].map((item, i) =>
+    prisma.shipment.create({ data: {
+      orderId: order.id, vendorId: item.vendorId, shippedAt,
+      carrier: "shippo", trackingNumber: "SHIPPO_DELIVERED", status: "DELIVERED", deliveredAt: dates[i],
+      lines: { create: { orderItemId: item.id, quantity: item.quantity } },
+    } })));
+
+  for (const payable of order.transfers) {
+    assert.equal(await processVendorTransfer(stripe, payable.id, policy, now), "blocked");
+    assert.equal((await prisma.vendorTransfer.findUniqueOrThrow({ where: { id: payable.id } })).eligibleAt, null);
+  }
+  for (const [i, shipment] of shipments.entries()) {
+    await verifyDelivery({
+      eventId: `shippo-test:${shipment.id}`, shipmentId: shipment.id, deliveredAt: dates[i],
+      carrier: "shippo", trackingNumber: "SHIPPO_DELIVERED", actorId: "carrier-fixture", evidence: "Simulated carrier delivery",
+    });
+    const payable = order.transfers.find(({ vendorId }) => vendorId === shipment.vendorId);
+    const later = new Date(now.getTime() + 16 * 60_000);
+    assert.equal(await processVendorTransfer(stripe, payable.id, policy, later), "pending");
+    const saved = await prisma.vendorTransfer.findUniqueOrThrow({ where: { id: payable.id } });
+    assert.deepEqual(saved.eligibleAt, marketDayStart(dates[i], 15, "UTC"));
+    assert.equal(saved.stripeTransferId, null);
+  }
+  assert.equal(sends.length, 0);
+});

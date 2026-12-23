@@ -191,7 +191,7 @@ export async function finalizeOrder(
         outfitId: line.bundleId,
         vendorId: line.vendorId,
         title: line.title,
-        image: line.image,
+        image: snapshot?.lines.find((entry) => entry.bundleId === line.bundleId)?.image ?? line.image,
         quantity: line.quantity,
         unitPrice: line.unitPrice,
         stripeLineItemId: line.stripeLineItemId,

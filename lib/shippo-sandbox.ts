@@ -1,5 +1,10 @@
 export const shippoDeliveredFixture = "SHIPPO_DELIVERED";
 
+export function isShippoSandboxTracking(carrier: string, trackingNumber: string, env = process.env) {
+  return env.VERCEL_ENV === "preview" && env.MARKETPLACE_CHECKOUT_SANDBOX === "enabled" &&
+    carrier === "shippo" && trackingNumber === shippoDeliveredFixture;
+}
+
 export async function checkShippoDeliveredFixture(key: string | undefined) {
   if (!key || !/^shippo_test_[A-Za-z0-9_-]+$/.test(key)) {
     throw new Error("A Shippo test key is required.");

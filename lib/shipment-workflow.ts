@@ -1,10 +1,13 @@
 import { ownedVendor } from "@/lib/authorization";
 import { prisma } from "@/lib/prisma";
 import { queueNotice } from "@/lib/fulfillment-notices";
+import { isShippoSandboxTracking } from "@/lib/shippo-sandbox";
 
 export async function shipItem(vendorUserId: string, itemId: string, quantity: number, carrier: string, trackingNumber: string) {
+  const validTracking = /^[A-Z0-9-]{4,80}$/i.test(trackingNumber) ||
+    isShippoSandboxTracking(carrier, trackingNumber);
   if (!Number.isSafeInteger(quantity) || quantity < 1 || !/^[A-Z0-9 -]{2,35}$/i.test(carrier) ||
-      !/^[A-Z0-9-]{4,80}$/i.test(trackingNumber)) throw new Error("Enter valid shipment details.");
+      !validTracking) throw new Error("Enter valid shipment details.");
   return prisma.$transaction(async (tx) => {
     const item = await tx.orderItem.findFirst({
       where: { id: itemId, vendor: ownedVendor(vendorUserId), order: { status: "paid" } },

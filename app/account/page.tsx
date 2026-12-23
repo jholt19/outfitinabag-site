@@ -86,7 +86,7 @@ export default async function AccountPage() {
 
   const orders = await prisma.order.findMany({
     where: { clerkUserId: userId },
-    include: { items: true },
+    include: { items: { include: { bundle: { select: { image: true } } } } },
     orderBy: { createdAt: "desc" },
     take: 20,
   });
@@ -239,15 +239,17 @@ export default async function AccountPage() {
                       item.trackingNumber
                     );
 
+                    const image = item.image ?? item.bundle?.image;
+
                     return (
                       <div
                         key={item.id}
                         className="rounded-[24px] border border-black/10 bg-white p-5"
                       >
                         <div className="flex flex-wrap gap-5">
-                          {item.image ? (
+                          {image ? (
                             <img
-                              src={item.image}
+                              src={image}
                               alt={item.title}
                               className="h-24 w-24 rounded-2xl object-cover"
                             />

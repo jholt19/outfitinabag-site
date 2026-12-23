@@ -110,6 +110,7 @@ test("limited promos reserve atomically and unpaid completion cannot consume sto
 
 test("one idempotent discounted multi-vendor checkout consumes holds and sends one confirmation", settings, async () => {
   const products = [await bundle(), await bundle()];
+  await prisma.bundle.update({ where: { id: products[0].id }, data: { image: "/outfits/cas-1.jpg" } });
   const request = input();
   await prisma.cart.create({
     data: { userId: request.userId, items: { create: products.map((product) => ({ bundleId: product.id })) } },
@@ -167,9 +168,10 @@ test("one idempotent discounted multi-vendor checkout consumes holds and sends o
   ]);
   assert.equal(new Set(results.map(({ id }) => id)).size, 1);
   const order = await prisma.order.findUnique({
-    where: { stripeSessionId: session.id }, include: { paymentEvents: true, transfers: true },
+    where: { stripeSessionId: session.id }, include: { paymentEvents: true, transfers: true, items: true },
   });
   assert.equal(order.platformFeeCents, 1800);
+  assert.equal(order.items.find((item) => item.bundleId === products[0].id)?.image, "/outfits/cas-1.jpg");
   assert.deepEqual(order.transfers.map(({ amountCents }) => amountCents).sort(), [3200, 4000]);
   assert.equal(order.paymentEvents.length, 1);
   assert.equal(emails.filter(({ idempotencyKey }) => idempotencyKey === `order-confirmation/${order.id}`).length, 1);

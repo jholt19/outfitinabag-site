@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkShippoDeliveredFixture } from "../lib/shippo-sandbox.ts";
+import { checkShippoDeliveredFixture, isShippoSandboxTracking } from "../lib/shippo-sandbox.ts";
 
 test("Shippo sandbox blocks live credentials before making a request", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async () => new Response());
@@ -26,4 +26,13 @@ test("Shippo sandbox rejects unexpected statuses and provider errors", async (t)
   await assert.rejects(checkShippoDeliveredFixture("shippo_test_example"), /expected delivery fixture/);
   fetch.mock.mockImplementation(async () => new Response(null, { status: 429 }));
   await assert.rejects(checkShippoDeliveredFixture("shippo_test_example"), /HTTP 429/);
+});
+
+test("the underscored delivery fixture is allowed only for Shippo in enabled Preview", () => {
+  const preview = { VERCEL_ENV: "preview", MARKETPLACE_CHECKOUT_SANDBOX: "enabled" };
+  assert.equal(isShippoSandboxTracking("shippo", "SHIPPO_DELIVERED", preview), true);
+  assert.equal(isShippoSandboxTracking("UPS", "SHIPPO_DELIVERED", preview), false);
+  assert.equal(isShippoSandboxTracking("shippo", "OTHER_FIXTURE", preview), false);
+  assert.equal(isShippoSandboxTracking("shippo", "SHIPPO_DELIVERED", { ...preview, VERCEL_ENV: "production" }), false);
+  assert.equal(isShippoSandboxTracking("shippo", "SHIPPO_DELIVERED", { VERCEL_ENV: "preview" }), false);
 });
