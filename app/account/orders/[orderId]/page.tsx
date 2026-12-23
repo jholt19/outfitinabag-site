@@ -1,6 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { notFound } from "next/navigation";
+import { customerFulfillment } from "@/lib/customer-shipments";
 import { ownedOrder } from "@/lib/authorization";
 import { auth } from "@clerk/nextjs/server";
 
@@ -19,15 +20,15 @@ function trackingUrl(carrier?: string | null, trackingNumber?: string | null) {
   const normalizedCarrier = String(carrier || "").toUpperCase();
 
   if (normalizedCarrier === "UPS") {
-    return `https://www.ups.com/track?tracknum=${trackingNumber}`;
+    return `https://www.ups.com/track?tracknum=${encodeURIComponent(trackingNumber)}`;
   }
 
   if (normalizedCarrier === "USPS") {
-    return `https://tools.usps.com/go/TrackConfirmAction?tLabels=${trackingNumber}`;
+    return `https://tools.usps.com/go/TrackConfirmAction?tLabels=${encodeURIComponent(trackingNumber)}`;
   }
 
   if (normalizedCarrier === "FEDEX") {
-    return `https://www.fedex.com/fedextrack/?trknbr=${trackingNumber}`;
+    return `https://www.fedex.com/fedextrack/?trknbr=${encodeURIComponent(trackingNumber)}`;
   }
 
   return null;
@@ -90,6 +91,14 @@ export default async function OrderTrackingPage({
         include: {
           vendor: true,
           bundle: true,
+          shipmentLines: {
+            where: { shipment: { orderId } },
+            orderBy: [{ shipment: { shippedAt: "asc" } }, { shipmentId: "asc" }],
+            select: { quantity: true, shipment: { select: {
+              id: true, vendorId: true, status: true, carrier: true, trackingNumber: true,
+              shippedAt: true, deliveredAt: true, carrierVerifiedAt: true,
+            } } },
+          },
         },
       },
     },
@@ -173,7 +182,9 @@ export default async function OrderTrackingPage({
 
         <div className="mt-6 grid gap-5">
           {order.items.map((item) => {
-            const url = trackingUrl(item.trackingCarrier, item.trackingNumber);
+            const packages = item.shipmentLines.filter(({ shipment }) => shipment.vendorId === item.vendorId);
+            const fulfillment = customerFulfillment(item.quantity, packages, item.fulfillmentStatus);
+            const legacyTracking = trackingUrl(item.trackingCarrier, item.trackingNumber);
             const image = item.image ?? item.bundle?.image;
 
             return (
@@ -209,53 +220,44 @@ export default async function OrderTrackingPage({
                     </div>
                   </div>
 
-                  {fulfillmentBadge(item.fulfillmentStatus)}
+                  {fulfillmentBadge(fulfillment.status)}
                 </div>
 
-                <div className="mt-5 grid gap-4 md:grid-cols-3">
-                  <div className="rounded-2xl border border-black/10 bg-white p-4">
-                    <div className="text-xs font-semibold uppercase tracking-[0.14em] text-neutral-500">
-                      Carrier
+                <div className="mt-5 grid gap-3">
+                  {packages.map(({ shipment, quantity }, index) => {
+                    const url = trackingUrl(shipment.carrier, shipment.trackingNumber);
+                    return (
+                      <section key={shipment.id} className="rounded-2xl border border-black/10 bg-white p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h4 className="text-sm font-semibold">Package {index + 1} · Qty {quantity}</h4>
+                          {fulfillmentBadge(shipment.status)}
+                        </div>
+                        <dl className="mt-3 grid gap-2 text-sm md:grid-cols-2">
+                          <div><dt className="text-neutral-500">Carrier</dt><dd>{shipment.carrier || "Not added yet"}</dd></div>
+                          <div><dt className="text-neutral-500">Tracking number</dt><dd className="break-all">{shipment.trackingNumber || "Not added yet"}</dd></div>
+                        </dl>
+                        {shipment.carrierVerifiedAt && <p className="mt-3 text-sm font-medium text-emerald-800">Delivery verified by carrier</p>}
+                        {url && <a href={url} target="_blank" rel="noreferrer" className="mt-3 inline-block text-sm font-semibold underline">Open carrier tracking</a>}
+                      </section>
+                    );
+                  })}
+                  {fulfillment.remaining !== null && fulfillment.remaining > 0 && (
+                    <p className="text-sm text-neutral-600">Quantity awaiting shipment: {fulfillment.remaining}</p>
+                  )}
+                  {packages.length === 0 && (
+                    <div className="rounded-2xl border border-black/10 bg-white p-4 text-sm">
+                      {item.trackingNumber ? (
+                        <>
+                          <p>Carrier: {item.trackingCarrier || "Not added yet"}</p>
+                          <p className="break-all">Tracking number: {item.trackingNumber}</p>
+                          {legacyTracking && <a href={legacyTracking} target="_blank" rel="noreferrer" className="mt-3 inline-block font-semibold underline">Open carrier tracking</a>}
+                        </>
+                      ) : "Waiting on tracking"}
                     </div>
-
-                    <div className="mt-2 text-sm font-semibold text-black">
-                      {item.trackingCarrier || "Not added yet"}
-                    </div>
-                  </div>
-
-                  <div className="rounded-2xl border border-black/10 bg-white p-4">
-                    <div className="text-xs font-semibold uppercase tracking-[0.14em] text-neutral-500">
-                      Tracking Number
-                    </div>
-
-                    <div className="mt-2 break-all text-sm font-semibold text-black">
-                      {item.trackingNumber || "Not added yet"}
-                    </div>
-                  </div>
-
-                  <div className="rounded-2xl border border-black/10 bg-white p-4">
-                    <div className="text-xs font-semibold uppercase tracking-[0.14em] text-neutral-500">
-                      Track Package
-                    </div>
-
-                    {url ? (
-                      <a
-                        href={url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-2 inline-flex text-sm font-semibold text-black underline"
-                      >
-                        Open Carrier Tracking
-                      </a>
-                    ) : (
-                      <div className="mt-2 text-sm font-semibold text-neutral-400">
-                        Waiting on tracking
-                      </div>
-                    )}
-                  </div>
+                  )}
                 </div>
 
-                {item.fulfillmentStatus === "DELIVERED" && item.vendor ? (
+                {fulfillment.status === "DELIVERED" && item.vendor ? (
                   <div className="mt-5">
                     <Link
                       href={`/vendors/${item.vendor.id}`}
