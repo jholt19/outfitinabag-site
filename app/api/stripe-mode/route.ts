@@ -1,4 +1,5 @@
 import { getAdmin } from "@/lib/admin";
+import { shippingEncryptionReady } from "@/lib/shipping-address";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -19,6 +20,9 @@ export async function GET() {
   return Response.json({
     stripeMode,
     keyPresent: Boolean(key),
+    ...(process.env.VERCEL_ENV === "preview" && {
+      previewShippingKeyVerified: shippingEncryptionReady(),
+    }),
     vercelEnvironment: process.env.VERCEL_ENV || null,
     deploymentUrl: process.env.VERCEL_URL || null,
   });

@@ -1,16 +1,21 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import type Stripe from "stripe";
 
-function shippingKey() {
-  const encoded = process.env.MARKETPLACE_SHIPPING_KEY;
+function shippingKey(env = process.env) {
+  const encoded = env.MARKETPLACE_SHIPPING_KEY;
   const key = Buffer.from(encoded ?? "", "base64");
   if (key.length !== 32) throw new Error("Shipping encryption is unavailable.");
+  if (env.VERCEL_ENV === "preview") {
+    const approved = env.MARKETPLACE_PREVIEW_SHIPPING_KEY_FINGERPRINT;
+    const fingerprint = createHash("sha256").update(key).digest("hex");
+    if (fingerprint !== approved) throw new Error("Preview shipping encryption is not verified.");
+  }
   return key;
 }
 
-export function shippingEncryptionReady() {
+export function shippingEncryptionReady(env = process.env) {
   try {
-    shippingKey();
+    shippingKey(env);
     return true;
   } catch {
     return false;
