@@ -1,3 +1,5 @@
+import { shippoRehearsalEnabled, shippoRehearsal } from "@/lib/shippo-delivery";
+import { verifyShippoSandboxShipment } from "../actions/verifyShippoSandboxShipment";
 import { openShipping } from "@/lib/shipping-address";
 import { requireAdmin } from "@/lib/admin";
 import Link from "next/link";
@@ -12,9 +14,10 @@ function fmtCents(cents: number | null | undefined) {
 }
 
 export default async function AdminOrderDetailPage({
-  params,
+  params, searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ shippo?: string }>;
 }) {
   await requireAdmin();
   const { id } = await params;
@@ -39,6 +42,18 @@ export default async function AdminOrderDetailPage({
       </main>
     );
   }
+
+  const rehearsalShipments = shippoRehearsalEnabled() && order.orderNumber === shippoRehearsal.orderNumber
+    ? await prisma.shipment.findMany({
+        where: { orderId: order.id, id: { in: Object.keys(shippoRehearsal.shipments) } },
+        select: { id: true, carrierVerifiedAt: true, vendor: { select: { name: true } } },
+        orderBy: { vendor: { name: "asc" } },
+      })
+    : [];
+  const { shippo } = await searchParams;
+  const rehearsalMessage = shippo === "verified" ? "Sandbox delivery verified."
+    : shippo === "already-verified" ? "Delivery was already verified. No new event was recorded."
+      : shippo === "provider-unavailable" ? "Shippo sandbox tracking is unavailable." : null;
 
   let shipping: ReturnType<typeof openShipping> | null = null;
   if (order.shippingAddressEncrypted) {
@@ -93,6 +108,26 @@ export default async function AdminOrderDetailPage({
           ← Back to Orders
         </Link>
       </div>
+
+      {rehearsalShipments.length > 0 && (
+        <section className="mt-4 space-y-3 rounded-xl border border-black/10 p-4">
+          <h2 className="font-semibold">Shippo sandbox delivery</h2>
+          {rehearsalMessage && <p role="status">{rehearsalMessage}</p>}
+          {rehearsalShipments.map((shipment) => (
+            <form key={shipment.id} action={verifyShippoSandboxShipment} className="flex flex-wrap items-center gap-3">
+              <input type="hidden" name="orderId" value={order.id} />
+              <input type="hidden" name="shipmentId" value={shipment.id} />
+              <span>{shipment.vendor.name}</span>
+              {shipment.carrierVerifiedAt && (
+                <time dateTime={shipment.carrierVerifiedAt.toISOString()}>{shipment.carrierVerifiedAt.toISOString()}</time>
+              )}
+              <button type="submit" className="rounded border border-black/20 px-3 py-1 text-sm">
+                {shipment.carrierVerifiedAt ? "Replay delivery check" : "Verify test delivery"}
+              </button>
+            </form>
+          ))}
+        </section>
+      )}
 
       {order.shippingAddressEncrypted && (
         <section className="mt-4 rounded-xl border border-black/10 p-4">
