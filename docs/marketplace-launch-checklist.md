@@ -20,6 +20,9 @@ Reuse the existing GitHub repository and stacked branches, Prisma migrations, Ve
 - [x] Configured `MARKETPLACE_MARKET_TIME_ZONE=America/Chicago` on the restricted marketplace Preview branch.
 - [x] Verified a new unpaid Stripe sandbox hold recorded `America/Chicago` with no order created. Existing Order #1001 retained its recorded UTC policy.
 - [x] Verified Chicago midnight at both daylight-saving transitions, including the inclusive day-14 return window and day-15 settlement boundary.
+- [x] Verified automatic sandbox Checkout expiration for the Chicago hold. The signed event was delivered once, the hold became `RELEASED`, and the buyer slot and stock reservation cleared. Stock was 1, reserved stock was 0, no order was created for the hold, and Order #1001 passed the unchanged checks.
+
+The proposed financial rehearsal uses [dedicated sandbox orders](./stripe-financial-rehearsal.md).
 
 ## Shipping provider comparison
 

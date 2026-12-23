@@ -166,14 +166,24 @@ test("refunds reserve quantities, stage one reversal, and disputes hold settleme
   const { order, stripe, charge, external } = await fixture([4000]);
   const row = order.transfers[0];
   assert.equal(await processVendorTransfer(stripe, row.id, policy), "transferred");
+  const item = order.items[0];
+  const shipment = await prisma.shipment.create({ data: {
+    orderId: order.id, vendorId: item.vendorId, status: "DELIVERED",
+    lines: { create: { orderItemId: item.id, quantity: item.quantity } },
+  } });
+  const inspected = await prisma.returnRequest.create({ data: {
+    orderId: order.id, status: "INSPECTED",
+    lines: { create: { shipmentId: shipment.id, orderItemId: item.id, quantity: 1 } },
+  } });
   const request = {
-    orderId: order.id, orderItemId: order.items[0].id, quantity: 1, requestKey: crypto.randomUUID(), actorId: "admin-fixture",
+    orderId: order.id, orderItemId: item.id, quantity: 1, requestKey: inspected.id,
+    actorId: "admin-fixture", returnRequestId: inspected.id,
   };
   await prisma.order.update({ where: { id: order.id }, data: { currency: "usd" } });
   const [one, two] = await Promise.all([stageMerchandiseRefund(request), stageMerchandiseRefund(request)]);
   assert.equal(one.id, two.id);
   assert.equal(one.merchandiseCents, 2500);
-  await assert.rejects(stageMerchandiseRefund({ ...request, requestKey: "different", quantity: 2 }), /exceeds/);
+  await assert.rejects(stageMerchandiseRefund({ ...request, returnRequestId: undefined, requestKey: "different", quantity: 2 }), /exceeds/);
   charge.amount_refunded = 2500;
   stripe.refunds = { retrieve: async (id) => ({
     id, charge: charge.id, payment_intent: order.stripePaymentId, metadata: { marketplaceRefundId: one.id },
@@ -183,10 +193,22 @@ test("refunds reserve quantities, stage one reversal, and disputes hold settleme
   const reversal = await prisma.transferReversal.findFirstOrThrow({ where: { refundId: one.id } });
   assert.equal(reversal.amountCents, 2000);
   assert.equal(await prisma.transferReversal.count({ where: { refundId: one.id } }), 1);
-  external[0].amount_reversed = 2000;
+  const { executeReversal } = await import("../lib/refund-execution.ts");
+  const createdReversals = [];
   stripe.transfers.listReversals = async function* () {
-    yield { id: `trr_${reversal.id}`, currency: "usd", amount: 2000, metadata: { marketplaceReversalId: reversal.id } };
+    yield* createdReversals;
   };
+  stripe.transfers.createReversal = async (id, { amount, metadata }, { idempotencyKey }) => {
+    assert.equal(id, external[0].id);
+    assert.equal(idempotencyKey, reversal.idempotencyKey);
+    external[0].amount_reversed += amount;
+    const recorded = { id: `trr_${reversal.id}`, currency: "usd", amount, metadata };
+    createdReversals.push(recorded);
+    return recorded;
+  };
+  const attempts = await Promise.all([executeReversal(stripe, reversal.id), executeReversal(stripe, reversal.id)]);
+  assert.ok(attempts.includes("observed"));
+  assert.equal(createdReversals.length, 1);
   assert.equal(await reconcileTransfer(stripe, external[0].id), "partial_reversal");
   assert.equal((await prisma.transferReversal.findUnique({ where: { id: reversal.id } })).status, "SUCCEEDED");
   assert.equal(await reconcileTransfer(stripe, external[0].id), "partial_reversal");
