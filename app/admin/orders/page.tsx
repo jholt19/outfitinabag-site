@@ -2,6 +2,9 @@ import Link from "next/link";
 
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin";
+import { shippoRehearsalEnabled } from "@/lib/shippo-delivery";
+import { financialRehearsalPackages } from "@/lib/shippo-financial-rehearsal";
+import { verifyShippoFinancialRehearsal } from "./actions/verifyShippoSandboxShipment";
 
 export const dynamic = "force-dynamic";
 
@@ -33,8 +36,17 @@ function fulfillmentColor(status?: string | null) {
   }
 }
 
-export default async function AdminOrdersPage() {
+export default async function AdminOrdersPage({ searchParams }: {
+  searchParams: Promise<{ carrierRehearsal?: string }>;
+}) {
   await requireAdmin();
+  const rehearsalEnabled = shippoRehearsalEnabled();
+  const packages = rehearsalEnabled ? await financialRehearsalPackages() : null;
+  const { carrierRehearsal } = await searchParams;
+  const message = carrierRehearsal === "verified" ? "Sandbox delivery verified." :
+    carrierRehearsal === "already-verified" ? "All three deliveries were already verified. No new events were recorded." :
+    carrierRehearsal === "provider-unavailable" ? "Shippo test tracking is unavailable. Review the package statuses before retrying." :
+    carrierRehearsal === "not-found" ? "Fixture scope changed. Review the orders before retrying." : null;
 
   const orders = await prisma.order.findMany({
     orderBy: {
@@ -92,6 +104,33 @@ export default async function AdminOrdersPage() {
           </div>
         </div>
       </section>
+
+      {rehearsalEnabled && (
+        <section id="carrier-rehearsal" className="mt-8 rounded-[24px] border border-black/10 bg-white p-6">
+          <h2 className="text-lg font-semibold">Financial rehearsal delivery</h2>
+          {message && <p role="status" className="mt-2 text-sm">{message}</p>}
+          {packages ? (
+            <>
+              <ul className="my-4 space-y-3 text-sm">
+                {packages.map((row) => (
+                  <li key={row.shipmentId}>
+                    <Link href={`/admin/orders/${row.orderId}`} className="underline">Order {row.label} · #{row.orderNumber}</Link>
+                    {" · "}{row.vendorName} · Qty {row.quantity} · {row.verifiedAt ? "Carrier verified" : "Shipped"}
+                    <div className="break-all text-neutral-600">Package {row.shipmentId}</div>
+                    {row.deliveredAt && <div>Delivered {row.deliveredAt.toISOString()}</div>}
+                    {row.eventId && <div className="break-all">Event {row.eventId} · {row.evidence}</div>}
+                  </li>
+                ))}
+              </ul>
+              <form action={verifyShippoFinancialRehearsal}>
+                <button className="rounded-full bg-black px-4 py-2 text-sm font-semibold text-white">
+                  Verify all three sandbox deliveries
+                </button>
+              </form>
+            </>
+          ) : <p className="mt-2 text-sm">The button is available once both sandbox orders and all three matching packages are recorded.</p>}
+        </section>
+      )}
 
       <section className="mt-8 grid gap-4 md:grid-cols-3">
         <div className="rounded-[24px] border border-black/10 bg-white p-5">

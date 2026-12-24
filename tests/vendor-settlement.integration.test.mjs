@@ -582,6 +582,8 @@ test("runner verifies fixture scope, fails closed on carrier evidence, and repla
       checkoutHoldId: hold.id, clerkUserId: hold.userId, promoCode: label === "A" ? "PREVIEWFINA10" : null,
       riskPolicy: { ...approvedPolicy, version: 1, reserveEnabled: false, marketTimeZone: "America/Chicago" },
       platformFeeCents: plan.lines.reduce((sum, line) => sum + line[4], 0),
+      paymentEvents: { create: { stripeEventId: `evt_runner_${label}`, type: "checkout.session.completed",
+        objectId: hold.stripeSessionId, liveMode: false } },
       items: { create: plan.lines.map(([bundleId, vendor, quantity, merchandiseCents, commissionCents]) => ({
         bundle: { connectOrCreate: { where: { id: bundleId }, create: {
           id: bundleId, vendorId: vendors[vendor].id, title: bundleId, description: "Fixture", occasion: "CASUAL", price: merchandiseCents,
@@ -653,10 +655,37 @@ test("runner verifies fixture scope, fails closed on carrier evidence, and repla
     assert.equal(lookups, 0);
     await assert.rejects(run(true), /expected delivery fixture/);
     assert.equal(await prisma.carrierDeliveryEvent.count({ where: { shipmentId: { in: ids } } }), 0);
-    status = "DELIVERED";
-    assert.deepEqual(await run(true), Array(3).fill("verified"));
+    const { verifyFinancialRehearsalPackages } = await import("../lib/shippo-financial-rehearsal.ts");
+    const env = Object.fromEntries(["VERCEL_ENV", "VERCEL_GIT_COMMIT_REF", "MARKETPLACE_CHECKOUT_SANDBOX", "SHIPPO_API_KEY"]
+      .map((name) => [name, process.env[name]]));
+    Object.assign(process.env, { VERCEL_ENV: "preview", VERCEL_GIT_COMMIT_REF: "codex/marketplace-launch-reconciliation",
+      MARKETPLACE_CHECKOUT_SANDBOX: "enabled", SHIPPO_API_KEY: "shippo_live_fixture" });
+    const batch = () => verifyFinancialRehearsalPackages("shippo-sandbox:test-admin");
+    try {
+      assert.equal(await batch(), "provider-unavailable");
+      assert.equal(lookups, 1);
+      process.env.SHIPPO_API_KEY = "shippo_test_fixture";
+      await prisma.shipment.update({ where: { id: ids[2] }, data: { trackingNumber: "WRONG-TEST" } });
+      assert.equal(await batch(), "out-of-scope");
+      await prisma.shipment.update({ where: { id: ids[2] }, data: { trackingNumber: shippoDeliveredFixture } });
+      await prisma.paymentEvent.update({ where: { stripeEventId: "evt_runner_B" }, data: { liveMode: true } });
+      assert.equal(await batch(), "out-of-scope");
+      await prisma.paymentEvent.update({ where: { stripeEventId: "evt_runner_B" }, data: { liveMode: false } });
+      await prisma.shipmentLine.updateMany({ where: { shipmentId: ids[2] }, data: { quantity: 1 } });
+      assert.equal(await batch(), "out-of-scope");
+      await prisma.shipmentLine.updateMany({ where: { shipmentId: ids[2] }, data: { quantity: 2 } });
+      assert.equal(lookups, 1);
+      status = "DELIVERED";
+      assert.equal(await batch(), "verified");
+      assert.equal(await batch(), "already-verified");
+    } finally {
+      for (const [name, value] of Object.entries(env)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
     assert.deepEqual(await run(true), Array(3).fill("already verified"));
-    assert.equal(lookups, 2);
+    assert.equal(lookups, 4);
     const events = await prisma.carrierDeliveryEvent.findMany({ where: { shipmentId: { in: ids } } });
     assert.deepEqual(events.map(({ id }) => id).sort(), ids.map((id) => `shippo-sandbox:${id}:delivered`).sort());
     assert.deepEqual(await read(), snapshot);

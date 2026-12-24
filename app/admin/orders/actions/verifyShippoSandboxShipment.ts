@@ -20,3 +20,12 @@ export async function verifyShippoSandboxShipment(formData: FormData) {
   if (result === "not-found") notFound();
   redirect(`/admin/orders/${orderId}?shippo=${result}`);
 }
+
+export async function verifyShippoFinancialRehearsal() {
+  const admin = await requireAdmin();
+  if (!shippoRehearsalEnabled()) notFound();
+  const { verifyFinancialRehearsalPackages } = await import("@/lib/shippo-financial-rehearsal");
+  const result = await verifyFinancialRehearsalPackages(`shippo-sandbox:${admin.userId}`);
+  if (result === "out-of-scope") notFound();
+  redirect(`/admin/orders?carrierRehearsal=${result}#carrier-rehearsal`);
+}

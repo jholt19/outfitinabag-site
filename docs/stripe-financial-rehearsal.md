@@ -24,7 +24,9 @@ Use the existing return, inspection, refund execution, and reconciliation paths.
 
 ## Run locally after separate approval
 
-Use Node 24 and the verified checkout of the rehearsal commit. Keep the temporary platform webhook connected to the isolated Preview database for the two normal Checkout payments. Use the existing buyer, vendor and administrator paths to create shipments, verify delivery, and stage approved returns. Run the local carrier preflight below before taking either payment. The deployed Shippo rehearsal button remains scoped to #1001. The local runner uses the same Shippo test tracking request and carrier evidence workflow for the three dedicated packages.
+Use Node 24 and the verified checkout of the approved rehearsal commit. Keep the restricted Preview platform webhook connected to the isolated Preview database for the two ordinary sandbox payments. The branch-specific Shippo Secret is used server-side. The local financial runner needs only the two Preview database URLs and the Stripe sandbox secret.
+
+Before any connected operation verify Vercel Authentication and zero bypasses. Use the new immutable Preview URL after deployment verification. The existing Order #1001 Shippo control remains on its order detail page. The new three-package action is on `/admin/orders#carrier-rehearsal` and appears only on the exact sandbox Preview branch.
 
 Run the offline plan any time:
 
@@ -32,35 +34,27 @@ Run the offline plan any time:
 node scripts/run-financial-rehearsal.mjs --plan
 ```
 
-For connected commands use a local shell with `DATABASE_URL`, `DATABASE_URL_UNPOOLED` and `STRIPE_SECRET_KEY` loaded from hidden prompts. Keep those values out of shell history and command arguments. The runner pins both Neon hostnames, port, database name, TLS options, schema, Stripe test key type, sandbox platform, and vendor accounts. It verifies both connections against the same reference before using the pooled client. On macOS in zsh, load the three values in a throwaway shell with these hidden prompts, and exit that shell when finished.
+### Prepare and verify the fixtures after final approval
+
+1. In Neon, open **outfitinabag-preview → SQL Editor**, select branch **main** of that isolated project and database **neondb**, and run [the fixture seed](../scripts/seed-preview-financial-rehearsal.sql). Expect three rows with prices 5000, 3000, 3000 cents and stocks 1, 1, 2. Run [the reconciliation query](../scripts/reconcile-preview-financial-rehearsal.sql) and confirm #1001 remains paid at 7200 cents with two pending payables.
+2. As the synthetic buyer, start with an empty bag. On the approved Preview origin open `/outfits/oiab-finance-a-one` and `/outfits/oiab-finance-a-two`, add one of each, and apply `PREVIEWFINA10` at `/bag`. Verify Stripe Checkout shows Sandbox, $72.00, and zero shipping and tax before submitting the approved sandbox payment. Record Order A's number.
+3. With an empty bag, open `/outfits/oiab-finance-b-two`, add two units, and leave the promo blank. Verify Sandbox, $60.00, and zero shipping and tax before submitting the approved sandbox payment. Record Order B's number. Confirm a single paid webhook result per checkout and reconcile before proceeding. If confirmation is delayed, check the order and event record before retrying checkout.
+4. In each vendor's order view, create one package per fixture line using carrier `shippo` and tracking `SHIPPO_DELIVERED`. Ship quantity 1 on each A line and quantity 2 on B. As the verified administrator, open `/admin/orders#carrier-rehearsal` and select **Verify all three sandbox deliveries**. Check each package for its delivery time and individual event ID. If Shippo stops partway through, the evidence already recorded stays visible. Retry the same button only after checking the result.
+5. Select the button again to verify replay. Expect “All three deliveries were already verified. No new events were recorded.” The read-only SQL must show one matching event per package, three `DELIVERED` rows, unchanged vendor payables, and zero transfers or reserves.
+
+### Run the approved financial steps
+
+Set `ORDER_A` and `ORDER_B` to the confirmed fixture order numbers. In a throwaway macOS zsh shell, enter credentials through hidden prompts, then clear them by exiting that shell after reconciliation.
 
 ```zsh
 zsh -f
 read -rs 'DATABASE_URL?Pooled Preview Neon URL (hidden): ' && printf '\n'
 read -rs 'DATABASE_URL_UNPOOLED?Direct Preview Neon URL (hidden): ' && printf '\n'
 read -rs 'STRIPE_SECRET_KEY?Stripe sandbox secret key (hidden): ' && printf '\n'
-read -rs 'SHIPPO_API_KEY?Shippo test key (hidden): ' && printf '\n'
-export DATABASE_URL DATABASE_URL_UNPOOLED STRIPE_SECRET_KEY SHIPPO_API_KEY
+export DATABASE_URL DATABASE_URL_UNPOOLED STRIPE_SECRET_KEY
 ```
 
-### Prepare and verify the fixtures after final approval
-
-1. Run `node scripts/run-financial-rehearsal.mjs --carrier-preflight`. The command reads both Preview DB connections and the Stripe sandbox account and requests only Shippo's synthetic tracking fixture. It creates no marketplace records. If the existing Vercel Secret is the only available copy of the Shippo key, stop here. The local runner needs a valid test key. Keep the functioning Vercel key unchanged pending a separate decision on a local test credential or a narrow Preview-only carrier action.
-2. In Neon, open **outfitinabag-preview → SQL Editor**, select branch **main** of that isolated project and database **neondb**, and run the complete contents of `scripts/seed-preview-financial-rehearsal.sql`. Expect three rows with prices 5000, 3000, 3000 cents and stocks 1, 1, 2. Run `scripts/reconcile-preview-financial-rehearsal.sql` for the baseline and confirm #1001 remains paid at 7200 cents with two pending payables.
-3. On the [restricted Preview](https://outfitinabag-site-svnk-2izzlnds5-jholt19s-projects.vercel.app/bag), use the synthetic buyer and start with an empty bag. For A add one each of [Vendor One's A bundle](https://outfitinabag-site-svnk-2izzlnds5-jholt19s-projects.vercel.app/outfits/oiab-finance-a-one) and [Vendor Two's A bundle](https://outfitinabag-site-svnk-2izzlnds5-jholt19s-projects.vercel.app/outfits/oiab-finance-a-two). Apply `PREVIEWFINA10`. Verify Stripe Checkout shows Sandbox, $72.00, and zero shipping and tax before using Stripe's sandbox test card. Record the confirmed order number.
-4. For B, start with an empty bag and add two units of [Vendor Two's B bundle](https://outfitinabag-site-svnk-2izzlnds5-jholt19s-projects.vercel.app/outfits/oiab-finance-b-two). Leave the promo blank. Verify Sandbox, $60.00, and zero shipping and tax before paying with the sandbox test card. Record the confirmed order number. Confirm a single paid webhook result per checkout and reconcile before proceeding. If checkout confirmation is delayed, check the order and event record before attempting anything else.
-5. In each vendor's order view, create a single package per fixture line using carrier `shippo` and tracking `SHIPPO_DELIVERED`. Ship quantity 1 on each A line and quantity 2 on B. The reconciliation SQL lists shipment IDs in argument order, A Vendor One, A Vendor Two, B Vendor Two. Assign the two confirmed numbers and three package IDs in the credential shell, then run:
-
-```sh
-node scripts/run-financial-rehearsal.mjs --dry-run carrier "$ORDER_A" "$ORDER_B" "$SHIP_A_ONE" "$SHIP_A_TWO" "$SHIP_B_TWO"
-node scripts/run-financial-rehearsal.mjs --execute carrier "$ORDER_A" "$ORDER_B" "$SHIP_A_ONE" "$SHIP_A_TWO" "$SHIP_B_TWO" --approved-preview-rehearsal
-```
-
-Repeat the carrier execute command once before staging a return. Expect three “already verified” responses. The SQL must show one stable matching event per package, three `DELIVERED` rows, unchanged payables and zero transfers or reserves. The script verifies the financial snapshot before and after delivery. Each new delivery uses the operational timestamp as the simulated carrier delivery time.
-
-### Run the approved financial steps
-
-With the same `ORDER_A` and `ORDER_B` values, use:
+Run:
 
 ```sh
 node scripts/run-financial-rehearsal.mjs --dry-run a-refund "$ORDER_A" "$ORDER_B"
@@ -80,3 +74,7 @@ Run the read-only SQL after each checkpoint. The runner also compares both order
 The worker's ordinary clock continues to drive leases, retry delays, idempotency windows, audit timestamps and Stripe observations. The local command derives the delivery-policy boundary and passes it only to the settlement eligibility comparison. Ordinary application callers use real time for both clocks. Leave carrier verification, suspension, and return holds in force. The premature and open-return rejection paths are exercised against disposable fixtures. The connected dry run checks financial scope and receipts; it does not submit a transfer or simulate carrier evidence.
 
 Stripe receipts and existing Neon operation records are the checkpoints. For an interruption, rerun the same step with `--dry-run` first. If a matching Stripe receipt exists, execute resumes by recording that receipt with provider writes disabled. If the receipt and Neon agree, the step is already complete. If no receipt exists and the worker is still leased or delayed, wait for its existing real-time gate and retry the same command. Keep the worker's existing retry deadline, do not reset attempt counters, and stop on mismatches for read-only review. The capability guard allows only the exact request parameters and worker idempotency key. No cron, new database migration, or Preview redeployment is required for the runner itself.
+
+### Restricted Preview release
+
+After explicit deployment approval, verify the reviewed commit is the local reconciliation branch tip and the target is `jholt19/outfitinabag-site`. Push only that branch to its existing GitHub remote. Use the existing Git-triggered Preview in `jholt19s-projects/outfitinabag-site-svnk` and confirm the deployment commit and Ready state before opening the immutable URL. Preserve Vercel Authentication with zero bypasses and keep the current branch-specific Neon, Clerk, Stripe, Shippo, and shipping-encryption variables. No schema migration or cron setup is required. Before fixtures are approved, verify an administrator can see the empty rehearsal state and that customer and vendor sessions cannot access the admin page.

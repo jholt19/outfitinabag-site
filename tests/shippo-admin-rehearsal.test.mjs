@@ -43,7 +43,10 @@ globalThis.shippoAdminTest = {
   },
 };
 
+let batches = 0;
 const mocks = {
+  "@/lib/shippo-financial-rehearsal": "export const verifyFinancialRehearsalPackages = globalThis.shippoAdminTest.batch;",
+
   "@/lib/admin": "export const requireAdmin = globalThis.shippoAdminTest.requireAdmin;",
   "@/lib/prisma": "export const prisma = globalThis.shippoAdminTest.prisma;",
   "@/lib/shipment-workflow": "export const verifyDelivery = globalThis.shippoAdminTest.verify;",
@@ -60,7 +63,13 @@ registerHooks({
   },
 });
 
-const { verifyShippoSandboxShipment } = await import("../app/admin/orders/actions/verifyShippoSandboxShipment.ts");
+globalThis.shippoAdminTest.batch = async (actorId) => {
+  assert.equal(actorId, "shippo-sandbox:test-admin");
+  batches++;
+  return "verified";
+};
+
+const { verifyShippoSandboxShipment, verifyShippoFinancialRehearsal } = await import("../app/admin/orders/actions/verifyShippoSandboxShipment.ts");
 const [first, second] = fixtures.keys();
 function form(shipmentId, orderId = "preview-order") {
   const data = new FormData();
@@ -112,4 +121,20 @@ test("shipping verification fails safely and processes each approved delivery on
 
   assert.equal(providerRequests, 3);
   assert.deepEqual(events, [`shippo-sandbox:${first}:delivered`, `shippo-sandbox:${second}:delivered`]);
+});
+
+
+test("bulk action requires an administrator in the exact sandbox Preview branch", async () => {
+  admin = false;
+  await assert.rejects(verifyShippoFinancialRehearsal(), /admin required/);
+  admin = true;
+  process.env.VERCEL_GIT_COMMIT_REF = "other-preview";
+  await assert.rejects(verifyShippoFinancialRehearsal(), /not found/);
+  process.env.VERCEL_GIT_COMMIT_REF = "codex/marketplace-launch-reconciliation";
+  process.env.MARKETPLACE_CHECKOUT_SANDBOX = "disabled";
+  await assert.rejects(verifyShippoFinancialRehearsal(), /not found/);
+  assert.equal(batches, 0);
+  process.env.MARKETPLACE_CHECKOUT_SANDBOX = "enabled";
+  await assert.rejects(verifyShippoFinancialRehearsal(), /carrierRehearsal=verified/);
+  assert.equal(batches, 1);
 });
