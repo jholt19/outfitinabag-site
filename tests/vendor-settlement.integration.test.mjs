@@ -540,8 +540,80 @@ test("a return holds only its own vendor when both carrier deliveries reach day 
   assert.equal(await processVendorTransfer(stripe, second.id, policy, new Date(boundary.getTime() - 1)), "pending");
   assert.equal(sends.length, 0);
 
-  assert.equal(await processVendorTransfer(stripe, first.id, policy, boundary), "blocked");
-  assert.equal((await prisma.vendorTransfer.findUniqueOrThrow({ where: { id: first.id } })).lastErrorCode, "OPEN_RETURN");
-  assert.equal(await processVendorTransfer(stripe, second.id, policy, boundary), "transferred");
+  const operationalNow = new Date();
+  assert.equal(await processVendorTransfer(stripe, first.id, policy, operationalNow, boundary), "blocked");
+  const held = await prisma.vendorTransfer.findUniqueOrThrow({ where: { id: first.id } });
+  assert.equal(held.lastErrorCode, "OPEN_RETURN");
+  assert.equal(held.nextAttemptAt.getTime(), operationalNow.getTime() + 15 * 60_000);
+  assert.equal(await processVendorTransfer(stripe, second.id, policy, operationalNow, boundary), "unchanged");
+  // Set up a fresh worker attempt on this disposable fixture after testing the retry gate.
+  await prisma.vendorTransfer.update({ where: { id: second.id }, data: { nextAttemptAt: null } });
+  assert.equal(await processVendorTransfer(stripe, second.id, policy, operationalNow, boundary), "transferred");
+  const sent = await prisma.vendorTransfer.findUniqueOrThrow({ where: { id: second.id } });
+  assert.equal(sent.firstSentAt.getTime(), operationalNow.getTime());
   assert.deepEqual(sends.map(({ params }) => [params.destination, params.amount]), [[vendors[1].stripeAccountId, 3200]]);
+});
+
+test("runner inspects disposable orders and Stripe receipts before allowing any writes", options, async () => {
+  const { inspect } = await import("../scripts/run-financial-rehearsal.mjs");
+  const { accounts, orders } = await import("../scripts/financial-rehearsal-plan.mjs");
+  const { recordedPolicy, approvedPolicy } = await import("../lib/financial-policy.ts");
+  const vendors = await Promise.all(accounts.map((account, index) => prisma.vendor.create({
+    data: { name: `Synthetic ${index}`, status: "approved", email: `runner-${index}@test.invalid`, stripeAccountId: account },
+  })));
+  await prisma.order.create({ data: {
+    orderNumber: 9001, status: "paid", amountTotal: 7200, stripeSessionId: "cs_test_runner_reference",
+    riskPolicy: { marketTimeZone: "UTC" },
+    transfers: { create: vendors.map((vendor, index) => ({
+      vendorId: vendor.id, amountCents: index ? 2160 : 3600, currency: "usd", idempotencyKey: `runner-reference-${index}`,
+    })) },
+  } });
+  const sessions = new Map();
+  const intents = new Map();
+  const numbers = { A: 2001, B: 2002 };
+  for (const [label, plan] of Object.entries(orders)) {
+    const hold = await prisma.checkoutHold.create({ data: {
+      status: "CONSUMED", userId: "runner-buyer", stripeSessionId: `cs_test_runner_${label}`, expiresAt: new Date(), snapshot: {},
+    } });
+    await prisma.order.create({ data: {
+      orderNumber: numbers[label], stripeSessionId: hold.stripeSessionId, stripePaymentId: `pi_runner_${label}`,
+      settlementType: "PLATFORM", status: "paid", amountTotal: plan.charge, currency: "usd",
+      merchandiseCents: plan.charge, discountCents: plan.discount, taxCents: 0, shippingCents: 0,
+      checkoutHoldId: hold.id, clerkUserId: hold.userId, promoCode: label === "A" ? "PREVIEWFINA10" : null,
+      riskPolicy: { ...approvedPolicy, version: 1, reserveEnabled: false, marketTimeZone: "America/Chicago" },
+      platformFeeCents: plan.lines.reduce((sum, line) => sum + line[4], 0),
+      items: { create: plan.lines.map(([bundleId, vendor, quantity, merchandiseCents, commissionCents]) => ({
+        bundle: { connectOrCreate: { where: { id: bundleId }, create: {
+          id: bundleId, vendorId: vendors[vendor].id, title: bundleId, description: "Fixture", occasion: "CASUAL", price: merchandiseCents,
+        } } },
+        vendor: { connect: { id: vendors[vendor].id } }, quantity, merchandiseCents, commissionCents, title: bundleId,
+        vendorPayoutCents: merchandiseCents - commissionCents,
+      })) },
+      transfers: { create: plan.lines.map(([, vendor, , merchandise, commission]) => ({
+        vendorId: vendors[vendor].id, amountCents: merchandise - commission, currency: "usd", idempotencyKey: `runner-${label}-${vendor}`,
+      })) },
+    } });
+    const paymentId = `pi_runner_${label}`;
+    sessions.set(hold.stripeSessionId, { livemode: false, status: "complete", payment_status: "paid",
+      amount_total: plan.charge, currency: "usd", payment_intent: paymentId });
+    intents.set(paymentId, { id: paymentId, livemode: false, status: "succeeded", transfer_group: `hold_${hold.id}`,
+      metadata: { holdId: hold.id }, latest_charge: {
+        id: `ch_runner_${label}`, livemode: false, paid: true, captured: true, amount_captured: plan.charge,
+        amount_refunded: 0, currency: "usd", payment_intent: paymentId,
+      } });
+  }
+  const stripe = {
+    checkout: { sessions: { retrieve: async (key) => sessions.get(key) } },
+    paymentIntents: { retrieve: async (key) => intents.get(key) },
+    charges: { list: async function* ({ payment_intent }) { yield intents.get(payment_intent).latest_charge; } },
+    transfers: { list: async function* () {} }, refunds: { list: async function* () {} },
+  };
+  // The shared disposable suite owns sequence number 1001. Redirect only the reference lookup.
+  const scoped = prisma.$extends({ query: { order: { findUnique({ args, query }) {
+    return query(args.where.orderNumber === 1001 ? { ...args, where: { orderNumber: 9001 } } : args);
+  } } } });
+  const read = () => inspect(scoped, stripe, numbers, recordedPolicy);
+  assert.equal((await read()).A.order.amountTotal, 7200);
+  intents.get("pi_runner_B").latest_charge.amount_captured += 1;
+  await assert.rejects(read(), /Unexpected source payment/);
 });

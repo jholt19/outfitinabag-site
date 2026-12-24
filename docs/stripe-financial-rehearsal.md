@@ -22,8 +22,43 @@ All amounts are USD. Approval must be separate from preparing this plan.
 
 Use the existing return, inspection, refund execution, and reconciliation paths. Replay the same provider events and assert unchanged amounts, IDs, counts, and quantity. Keep the insufficient-balance reversal failure in the mocked suite.
 
-## Eligibility without waiting or rewriting history
+## Run locally after separate approval
 
-Current coverage uses a controlled clock against disposable PostgreSQL and mock Stripe. For subsequent real sandbox testing, prepare a one-off local runner under separate review. It must inject a clock **only into the eligibility comparison** for the exact newly approved payable IDs and matching sandbox charge, currency, amount, source, and destination. Keep operational time real for leases, retry and idempotency windows, provider observations, and audit timestamps. The existing worker's `now` argument also drives leases and retry timing, so passing it a future date for real provider requests is not the rehearsal design.
+Use Node 24 and the verified checkout of the rehearsal commit. Keep the temporary platform webhook connected to the isolated Preview database for the two normal Checkout payments. Use the existing buyer, vendor and administrator paths to create shipments, verify delivery, and stage approved returns. Confirm the temporary carrier workflow can verify the new shipments before taking either payment. The deployed Shippo rehearsal button is scoped to #1001 and cannot verify the new orders. If there is no approved carrier-evidence path for the new shipments, stop before checkout and review a fixture-scoped local verification step separately.
 
-The runner should require the pinned isolated Preview Neon identity, the expected Stripe sandbox platform and a test key, authenticated administrator approval recorded for each approved scope, and an explicit bounded allowlist of operations and amounts. Preserve the usual proof, vendor-specific holds, and global suspension checks. Keep it outside the web application and scheduler. There is no runtime override or provider-write runner in this change. If that narrowly scoped runner is not approved, keep boundary testing mocked and use the real calendar for any eventual sandbox transfer.
+Run the offline plan any time:
+
+```sh
+node scripts/run-financial-rehearsal.mjs --plan
+```
+
+For connected commands use a local shell with `DATABASE_URL`, `DATABASE_URL_UNPOOLED` and `STRIPE_SECRET_KEY` loaded from hidden prompts. Keep those values out of shell history and command arguments. The runner pins both Neon hostnames, port, database name, TLS options, schema, Stripe test key type, sandbox platform, and vendor accounts. It verifies both connections against the same reference before using the pooled client. On macOS in zsh, load the three values in a throwaway shell with these hidden prompts, and exit that shell when finished.
+
+```zsh
+zsh -f
+read -rs 'DATABASE_URL?Pooled Preview Neon URL (hidden): ' && printf '\n'
+read -rs 'DATABASE_URL_UNPOOLED?Direct Preview Neon URL (hidden): ' && printf '\n'
+read -rs 'STRIPE_SECRET_KEY?Stripe sandbox secret key (hidden): ' && printf '\n'
+export DATABASE_URL DATABASE_URL_UNPOOLED STRIPE_SECRET_KEY
+```
+
+Set `ORDER_A` and `ORDER_B` to the two verified paid Checkout order numbers before running:
+
+```sh
+node scripts/run-financial-rehearsal.mjs --dry-run a-refund "$ORDER_A" "$ORDER_B"
+node scripts/run-financial-rehearsal.mjs --execute a-refund "$ORDER_A" "$ORDER_B" --approved-preview-rehearsal
+```
+
+After approval, replace the step name and run the dry-run and execute commands one step at a time, in this order:
+
+1. `a-refund` after Vendor One's inspected return and the administrator's approval for one unit. Verify Vendor One's open return and Vendor Two's separate delivery evidence before completing this refund.
+2. `a-transfer` after the refund reconciles, with complete carrier-verified Vendor Two delivery.
+3. `b-transfer` with complete carrier-verified Vendor Two delivery and before opening the return on B.
+4. `b-refund` after the B transfer and after a one-unit return is inspected and approved.
+5. `b-reversal` after the B refund stages the matching reversal.
+
+Run the read-only SQL after each checkpoint. The runner also compares both orders against Stripe and Neon before and after each step. A dry run reports the scoped request or an existing receipt and performs reads only. The runner issues no checkout payments and creates no catalog, shipment, or return fixtures. Existing application workers handle the approved refund, transfer or reversal for the one selected record.
+
+The worker's ordinary clock continues to drive leases, retry delays, idempotency windows, audit timestamps and Stripe observations. The local command derives the delivery-policy boundary and passes it only to the settlement eligibility comparison. Ordinary application callers use real time for both clocks. Leave carrier verification, suspension, and return holds in force. The premature and open-return rejection paths are exercised against disposable fixtures. The connected dry run checks financial scope and receipts; it does not submit a transfer or simulate carrier evidence.
+
+Stripe receipts and existing Neon operation records are the checkpoints. For an interruption, rerun the same step with `--dry-run` first. If a matching Stripe receipt exists, execute resumes by recording that receipt with provider writes disabled. If the receipt and Neon agree, the step is already complete. If no receipt exists and the worker is still leased or delayed, wait for its existing real-time gate and retry the same command. Keep the worker's existing retry deadline, do not reset attempt counters, and stop on mismatches for read-only review. The capability guard allows only the exact request parameters and worker idempotency key. No cron, new database migration, or Preview redeployment is required for the runner itself.

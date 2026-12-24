@@ -121,6 +121,7 @@ export async function processVendorTransfer(
   id: string,
   policy: SettlementPolicy,
   now = new Date(),
+  eligibilityTime = now,
 ) {
   const token = randomUUID();
   const claimed = await prisma.vendorTransfer.updateMany({
@@ -196,7 +197,7 @@ export async function processVendorTransfer(
     const readyAt = await eligibility(order.id, row.vendorId, order.createdAt, releasePolicy, Boolean(terms), terms?.marketTimeZone);
     await prisma.vendorTransfer.updateMany({ where: { id, leaseToken: token }, data: { eligibleAt: readyAt } });
     if (!readyAt) return finish("BLOCKED", "WAITING_FOR_DELIVERY", 15 * 60_000);
-    if (readyAt > now) return finish("PENDING", "WAITING_FOR_RELEASE", readyAt.getTime() - now.getTime());
+    if (readyAt > eligibilityTime) return finish("PENDING", "WAITING_FOR_RELEASE", Math.max(0, readyAt.getTime() - now.getTime()));
 
     const target = row.destinationAccountId ?? row.vendor.stripeAccountId;
     if (!target || row.vendor.status.toLowerCase() !== "approved" || target !== row.vendor.stripeAccountId) {
