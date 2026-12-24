@@ -1,6 +1,7 @@
 import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
 import Stripe from "stripe";
+import { verifyFixtureShipments } from "./financial-rehearsal-carrier.mjs";
 import { accounts, actions, checkTarget, guardedStripe, orders, platform, requireMatch } from "./financial-rehearsal-plan.mjs";
 
 const check = requireMatch;
@@ -193,15 +194,22 @@ async function main() {
     console.log(JSON.stringify({ mode: "offline dry run", orders, actions, commissionRetainedCents: 1140 }, null, 2));
     return;
   }
-  const [mode, name, a, b, approval] = args;
+  const [mode, name, a, b, ...scope] = args;
+  const carrier = name === "carrier";
+  const preflight = args.length === 1 && mode === "--carrier-preflight";
   const execute = mode === "--execute";
-  check((execute && args.length === 5 && approval === "--approved-preview-rehearsal") ||
-    (mode === "--dry-run" && args.length === 4), "Invalid rehearsal command.");
+  const shipmentIds = carrier ? scope.slice(0, 3) : [];
+  const approvalIndex = carrier ? 3 : 0;
+  check(preflight || (execute && scope.length === approvalIndex + 1 && scope[approvalIndex] === "--approved-preview-rehearsal") ||
+    (mode === "--dry-run" && scope.length === approvalIndex), "Invalid rehearsal command.");
   const action = actions.find((entry) => entry.name === name);
   const numbers = { A: Number(a), B: Number(b) };
-  check(action && /^\d+$/.test(a) && /^\d+$/.test(b) &&
+  check(!process.env.VERCEL && !process.env.VERCEL_ENV && (preflight || ((carrier || action) &&
+    /^\d+$/.test(a) && /^\d+$/.test(b) &&
     Object.values(numbers).every((number) => Number.isSafeInteger(number) && number > 1001) &&
-    numbers.A !== numbers.B && !process.env.VERCEL && !process.env.VERCEL_ENV, "Invalid local rehearsal scope.");
+    numbers.A !== numbers.B)), "Invalid local rehearsal scope.");
+  if (carrier || preflight) check(/^shippo_test_[A-Za-z0-9_-]+$/.test(process.env.SHIPPO_API_KEY ?? ""),
+    "Expected a Shippo test key.");
   checkTarget(process.env.DATABASE_URL, false);
   checkTarget(process.env.DATABASE_URL_UNPOOLED, true);
   check(/^sk_test_[A-Za-z0-9]+$/.test(process.env.STRIPE_SECRET_KEY ?? ""), "Expected a Stripe sandbox secret key.");
@@ -236,6 +244,21 @@ async function main() {
     check(primaryReference && primaryReference.id === directReference?.id &&
       primaryReference.stripeSessionId === directReference.stripeSessionId, "Database connections did not match.");
     const read = () => inspect(prisma, stripe, numbers, recordedPolicy);
+    if (carrier || preflight) {
+      const { checkShippoDeliveredFixture, shippoDeliveredFixture } = await import("../lib/shippo-sandbox.ts");
+      const lookupDelivery = () => checkShippoDeliveredFixture(process.env.SHIPPO_API_KEY);
+      if (preflight) {
+        await lookupDelivery();
+        console.log("Preview database, Stripe sandbox and Shippo test tracking verified.");
+        return;
+      }
+      const { verifyDelivery } = await import("../lib/shipment-workflow.ts");
+      const results = await verifyFixtureShipments({
+        prisma, read, shipmentIds, execute, lookupDelivery, applyDelivery: verifyDelivery, trackingNumber: shippoDeliveredFixture,
+      });
+      for (const [index, result] of results.entries()) console.log(`${shipmentIds[index]}: ${result}`);
+      return;
+    }
     const snapshot = await read();
     console.log(`${execute ? "execute" : "dry run"} · ${name} · order #${numbers[action.order]} · ${action.amount} USD cents`);
     const workers = {

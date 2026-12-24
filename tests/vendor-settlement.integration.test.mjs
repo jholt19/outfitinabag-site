@@ -554,7 +554,7 @@ test("a return holds only its own vendor when both carrier deliveries reach day 
   assert.deepEqual(sends.map(({ params }) => [params.destination, params.amount]), [[vendors[1].stripeAccountId, 3200]]);
 });
 
-test("runner inspects disposable orders and Stripe receipts before allowing any writes", options, async () => {
+test("runner verifies fixture scope, fails closed on carrier evidence, and replays without changing finances", options, async () => {
   const { inspect } = await import("../scripts/run-financial-rehearsal.mjs");
   const { accounts, orders } = await import("../scripts/financial-rehearsal-plan.mjs");
   const { recordedPolicy, approvedPolicy } = await import("../lib/financial-policy.ts");
@@ -616,4 +616,51 @@ test("runner inspects disposable orders and Stripe receipts before allowing any 
   assert.equal((await read()).A.order.amountTotal, 7200);
   intents.get("pi_runner_B").latest_charge.amount_captured += 1;
   await assert.rejects(read(), /Unexpected source payment/);
+  intents.get("pi_runner_B").latest_charge.amount_captured -= 1;
+
+  const { verifyFixtureShipments } = await import("../scripts/financial-rehearsal-carrier.mjs");
+  const { checkShippoDeliveredFixture, shippoDeliveredFixture } = await import("../lib/shippo-sandbox.ts");
+  const { verifyDelivery } = await import("../lib/shipment-workflow.ts");
+  const snapshot = await read();
+  const ids = [];
+  for (const [label, plan] of Object.entries(orders)) {
+    for (const [bundle, , quantity] of plan.lines) {
+      const { order } = snapshot[label];
+      const item = order.items.find((row) => row.bundleId === bundle);
+      const shipment = await prisma.shipment.create({ data: {
+        orderId: order.id, vendorId: item.vendorId, carrier: "shippo", trackingNumber: shippoDeliveredFixture,
+        status: "SHIPPED", shippedAt: new Date(), lines: { create: { orderItemId: item.id, quantity } },
+      } });
+      ids.push(shipment.id);
+    }
+  }
+  const previousFetch = globalThis.fetch;
+  let lookups = 0;
+  let status = "TRANSIT";
+  globalThis.fetch = async (url, request) => {
+    lookups++;
+    assert.equal(url, "https://api.goshippo.com/tracks/");
+    assert.equal(request.body.get("tracking_number"), shippoDeliveredFixture);
+    return Response.json({ carrier: "shippo", tracking_number: shippoDeliveredFixture, tracking_status: { status } });
+  };
+  const run = (execute, shipmentIds = ids) => verifyFixtureShipments({
+    prisma, read, shipmentIds, execute, lookupDelivery: () => checkShippoDeliveredFixture("shippo_test_fixture"),
+    applyDelivery: verifyDelivery, trackingNumber: shippoDeliveredFixture,
+  });
+  try {
+    assert.deepEqual(await run(false), Array(3).fill("ready for Shippo lookup"));
+    await assert.rejects(run(true, [ids[1], ids[0], ids[2]]), /does not match/);
+    assert.equal(lookups, 0);
+    await assert.rejects(run(true), /expected delivery fixture/);
+    assert.equal(await prisma.carrierDeliveryEvent.count({ where: { shipmentId: { in: ids } } }), 0);
+    status = "DELIVERED";
+    assert.deepEqual(await run(true), Array(3).fill("verified"));
+    assert.deepEqual(await run(true), Array(3).fill("already verified"));
+    assert.equal(lookups, 2);
+    const events = await prisma.carrierDeliveryEvent.findMany({ where: { shipmentId: { in: ids } } });
+    assert.deepEqual(events.map(({ id }) => id).sort(), ids.map((id) => `shippo-sandbox:${id}:delivered`).sort());
+    assert.deepEqual(await read(), snapshot);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
 });

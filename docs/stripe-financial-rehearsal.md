@@ -24,7 +24,7 @@ Use the existing return, inspection, refund execution, and reconciliation paths.
 
 ## Run locally after separate approval
 
-Use Node 24 and the verified checkout of the rehearsal commit. Keep the temporary platform webhook connected to the isolated Preview database for the two normal Checkout payments. Use the existing buyer, vendor and administrator paths to create shipments, verify delivery, and stage approved returns. Confirm the temporary carrier workflow can verify the new shipments before taking either payment. The deployed Shippo rehearsal button is scoped to #1001 and cannot verify the new orders. If there is no approved carrier-evidence path for the new shipments, stop before checkout and review a fixture-scoped local verification step separately.
+Use Node 24 and the verified checkout of the rehearsal commit. Keep the temporary platform webhook connected to the isolated Preview database for the two normal Checkout payments. Use the existing buyer, vendor and administrator paths to create shipments, verify delivery, and stage approved returns. Run the local carrier preflight below before taking either payment. The deployed Shippo rehearsal button remains scoped to #1001. The local runner uses the same Shippo test tracking request and carrier evidence workflow for the three dedicated packages.
 
 Run the offline plan any time:
 
@@ -39,10 +39,28 @@ zsh -f
 read -rs 'DATABASE_URL?Pooled Preview Neon URL (hidden): ' && printf '\n'
 read -rs 'DATABASE_URL_UNPOOLED?Direct Preview Neon URL (hidden): ' && printf '\n'
 read -rs 'STRIPE_SECRET_KEY?Stripe sandbox secret key (hidden): ' && printf '\n'
-export DATABASE_URL DATABASE_URL_UNPOOLED STRIPE_SECRET_KEY
+read -rs 'SHIPPO_API_KEY?Shippo test key (hidden): ' && printf '\n'
+export DATABASE_URL DATABASE_URL_UNPOOLED STRIPE_SECRET_KEY SHIPPO_API_KEY
 ```
 
-Set `ORDER_A` and `ORDER_B` to the two verified paid Checkout order numbers before running:
+### Prepare and verify the fixtures after final approval
+
+1. Run `node scripts/run-financial-rehearsal.mjs --carrier-preflight`. The command reads both Preview DB connections and the Stripe sandbox account and requests only Shippo's synthetic tracking fixture. It creates no marketplace records. If the existing Vercel Secret is the only available copy of the Shippo key, stop here. The local runner needs a valid test key. Keep the functioning Vercel key unchanged pending a separate decision on a local test credential or a narrow Preview-only carrier action.
+2. In Neon, open **outfitinabag-preview → SQL Editor**, select branch **main** of that isolated project and database **neondb**, and run the complete contents of `scripts/seed-preview-financial-rehearsal.sql`. Expect three rows with prices 5000, 3000, 3000 cents and stocks 1, 1, 2. Run `scripts/reconcile-preview-financial-rehearsal.sql` for the baseline and confirm #1001 remains paid at 7200 cents with two pending payables.
+3. On the [restricted Preview](https://outfitinabag-site-svnk-2izzlnds5-jholt19s-projects.vercel.app/bag), use the synthetic buyer and start with an empty bag. For A add one each of [Vendor One's A bundle](https://outfitinabag-site-svnk-2izzlnds5-jholt19s-projects.vercel.app/outfits/oiab-finance-a-one) and [Vendor Two's A bundle](https://outfitinabag-site-svnk-2izzlnds5-jholt19s-projects.vercel.app/outfits/oiab-finance-a-two). Apply `PREVIEWFINA10`. Verify Stripe Checkout shows Sandbox, $72.00, and zero shipping and tax before using Stripe's sandbox test card. Record the confirmed order number.
+4. For B, start with an empty bag and add two units of [Vendor Two's B bundle](https://outfitinabag-site-svnk-2izzlnds5-jholt19s-projects.vercel.app/outfits/oiab-finance-b-two). Leave the promo blank. Verify Sandbox, $60.00, and zero shipping and tax before paying with the sandbox test card. Record the confirmed order number. Confirm a single paid webhook result per checkout and reconcile before proceeding. If checkout confirmation is delayed, check the order and event record before attempting anything else.
+5. In each vendor's order view, create a single package per fixture line using carrier `shippo` and tracking `SHIPPO_DELIVERED`. Ship quantity 1 on each A line and quantity 2 on B. The reconciliation SQL lists shipment IDs in argument order, A Vendor One, A Vendor Two, B Vendor Two. Assign the two confirmed numbers and three package IDs in the credential shell, then run:
+
+```sh
+node scripts/run-financial-rehearsal.mjs --dry-run carrier "$ORDER_A" "$ORDER_B" "$SHIP_A_ONE" "$SHIP_A_TWO" "$SHIP_B_TWO"
+node scripts/run-financial-rehearsal.mjs --execute carrier "$ORDER_A" "$ORDER_B" "$SHIP_A_ONE" "$SHIP_A_TWO" "$SHIP_B_TWO" --approved-preview-rehearsal
+```
+
+Repeat the carrier execute command once before staging a return. Expect three “already verified” responses. The SQL must show one stable matching event per package, three `DELIVERED` rows, unchanged payables and zero transfers or reserves. The script verifies the financial snapshot before and after delivery. Each new delivery uses the operational timestamp as the simulated carrier delivery time.
+
+### Run the approved financial steps
+
+With the same `ORDER_A` and `ORDER_B` values, use:
 
 ```sh
 node scripts/run-financial-rehearsal.mjs --dry-run a-refund "$ORDER_A" "$ORDER_B"

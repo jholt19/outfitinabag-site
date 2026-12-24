@@ -50,4 +50,18 @@ ORDER BY id;
 SELECT code, "usedCount", "reservedUses" FROM "PromoCode"
 WHERE code IN ('PREVIEWTWO10', 'PREVIEWFINA10') ORDER BY code;
 
+-- The three fixture package IDs in carrier-command order.
+SELECT o."orderNumber", i."bundleId", s.id AS shipment_id, sl.quantity, s.status,
+  s."deliveredAt", s."carrierVerifiedAt",
+  count(e.id) AS carrier_event_count,
+  bool_or(e.id = 'shippo-sandbox:' || s.id || ':delivered') AS matching_carrier_event
+FROM "Shipment" s
+JOIN "ShipmentLine" sl ON sl."shipmentId" = s.id
+JOIN "OrderItem" i ON i.id = sl."orderItemId"
+JOIN "Order" o ON o.id = s."orderId"
+LEFT JOIN "CarrierDeliveryEvent" e ON e."shipmentId" = s.id
+WHERE i."bundleId" IN ('oiab-finance-a-one', 'oiab-finance-a-two', 'oiab-finance-b-two')
+GROUP BY o."orderNumber", i."bundleId", s.id, sl.quantity
+ORDER BY i."bundleId";
+
 COMMIT;
