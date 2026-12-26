@@ -1,3 +1,4 @@
+import { historicalOrderA, matchesHistoricalOrderA } from "@/lib/financial-rehearsal-policy";
 import { accounts, orders } from "@/lib/financial-rehearsal-fixtures";
 import { recordedPolicy } from "@/lib/financial-policy";
 import { prisma } from "@/lib/prisma";
@@ -17,7 +18,7 @@ export async function financialRehearsalPackages() {
       shipments: { include: { lines: true } },
       paymentEvents: { where: { liveMode: false, type: { in: [
         "checkout.session.completed", "checkout.session.async_payment_succeeded",
-      ] } }, select: { objectId: true } },
+      ] } }, select: { objectId: true, stripeEventId: true, orderId: true, liveMode: true, type: true } },
     },
   });
   if (candidates.length !== 2 ||
@@ -36,10 +37,13 @@ export async function financialRehearsalPackages() {
         order.items.length !== expected.lines.length || order.shipments.length !== expected.lines.length ||
         !order.paymentEvents.some(({ objectId }) => objectId === order.stripeSessionId)) return null;
     const terms = recordedPolicy(order.riskPolicy);
-    if (terms?.marketTimeZone !== "America/Chicago" || terms.returnDays !== 14 || terms.settlementDays !== 15) return null;
+    if (!terms || terms.returnDays !== 14 || terms.settlementDays !== 15) return null;
     const hold = await prisma.checkoutHold.findUnique({ where: { id: order.checkoutHoldId } });
     if (hold?.status !== "CONSUMED" || hold.stripeSessionId !== order.stripeSessionId ||
         hold.activeUserId || hold.userId !== order.clerkUserId) return null;
+    if (terms.marketTimeZone !== "America/Chicago" &&
+        !matchesHistoricalOrderA(label, order, hold, order.paymentEvents.find(({ stripeEventId }) =>
+          stripeEventId === historicalOrderA.completionEventId))) return null;
 
     for (const [bundleId, vendorIndex, quantity, merchandise, commission] of expected.lines) {
       const item = order.items.find((line) => line.bundleId === bundleId);

@@ -1,4 +1,4 @@
-import { isDeepStrictEqual as samePolicy } from "node:util";
+import { historicalOrderA, matchesHistoricalOrderA } from "../lib/financial-rehearsal-policy.ts";
 import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
 import Stripe from "stripe";
@@ -32,8 +32,8 @@ export async function inspect(prisma, stripe, numbers, recordedPolicy) {
     });
     const policy = recordedPolicy(order?.riskPolicy);
     // The consumed hold and its exact signed event pin #1002 to a single Stripe session.
-    const historicalUtc = label === "A" && order?.orderNumber === 1002 &&
-      order.checkoutHoldId === "cmy11rbp6000173qq983zgagv" && policy?.marketTimeZone === "UTC";
+    const historicalUtc = label === "A" && order?.orderNumber === historicalOrderA.orderNumber &&
+      order.checkoutHoldId === historicalOrderA.holdId && policy?.marketTimeZone === "UTC";
     check(order?.orderNumber !== 1001 && order?.status === "paid" && order.currency === "usd" &&
       order.settlementType === "PLATFORM" && order.stripeSessionId.startsWith("cs_test_") &&
       order.checkoutHoldId && order.amountTotal === expected.charge && order.merchandiseCents === expected.charge &&
@@ -76,11 +76,8 @@ export async function inspect(prisma, stripe, numbers, recordedPolicy) {
     check(hold?.status === "CONSUMED" && hold.stripeSessionId === order.stripeSessionId &&
       !hold.activeUserId && hold.userId === order.clerkUserId, "Unexpected checkout hold.");
     if (historicalUtc) {
-      const event = await prisma.paymentEvent.findUnique({ where: { stripeEventId: "evt_1Uq3UMDGcGBkKPiV9AmW606u" } });
-      check(event?.orderId === order.id && event.objectId === hold.stripeSessionId &&
-        event.type === "checkout.session.completed" && event.liveMode === false &&
-        recordedPolicy(hold.snapshot?.riskPolicy)?.marketTimeZone === "UTC" &&
-        samePolicy(hold.snapshot.riskPolicy, order.riskPolicy), "Historical Order A session or policy changed.");
+      const event = await prisma.paymentEvent.findUnique({ where: { stripeEventId: historicalOrderA.completionEventId } });
+      check(matchesHistoricalOrderA(label, order, hold, event), "Historical Order A session or policy changed.");
     }
     const session = await stripe.checkout.sessions.retrieve(order.stripeSessionId);
     const payment = await stripe.paymentIntents.retrieve(order.stripePaymentId, { expand: ["latest_charge"] });

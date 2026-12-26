@@ -96,3 +96,26 @@ test("unexpected later receipt and changed worker amount stop all provider write
   await assert.rejects(f.run("a-refund"), /escaped/);
   assert.deepEqual(f.writes, []);
 });
+
+test("shared UTC policy exception binds Order A to the historical consumed hold and completion event", async () => {
+  const { historicalOrderA, matchesHistoricalOrderA } = await import("../lib/financial-rehearsal-policy.ts");
+  const riskPolicy = { version: 1, marketTimeZone: "UTC", returnDays: 14, settlementDays: 15 };
+  const order = {
+    id: "order-a", orderNumber: historicalOrderA.orderNumber, checkoutHoldId: historicalOrderA.holdId,
+    stripeSessionId: "cs_test_original", clerkUserId: "buyer-a", riskPolicy,
+  };
+  const hold = { id: historicalOrderA.holdId, status: "CONSUMED", stripeSessionId: order.stripeSessionId,
+    userId: order.clerkUserId, activeUserId: null, snapshot: { riskPolicy: { ...riskPolicy } } };
+  const event = { stripeEventId: historicalOrderA.completionEventId, type: "checkout.session.completed",
+    orderId: order.id, objectId: order.stripeSessionId, liveMode: false };
+  assert.equal(matchesHistoricalOrderA("A", order, hold, event), true);
+  assert.equal(matchesHistoricalOrderA("B", order, hold, event), false);
+  assert.equal(matchesHistoricalOrderA("A", { ...order, orderNumber: 1003 }, hold, event), false);
+  assert.equal(matchesHistoricalOrderA("A", order, { ...hold, status: "HELD" }, event), false);
+  assert.equal(matchesHistoricalOrderA("A", order, { ...hold, id: "other-hold" }, event), false);
+  assert.equal(matchesHistoricalOrderA("A", order, hold, { ...event, objectId: "cs_test_other" }), false);
+  assert.equal(matchesHistoricalOrderA("A", order, hold, { ...event, stripeEventId: "wrong-event" }), false);
+  assert.equal(matchesHistoricalOrderA("A", order, hold, { ...event, liveMode: true }), false);
+  assert.equal(matchesHistoricalOrderA("A", order, hold, { ...event, orderId: "wrong-order" }), false);
+  assert.equal(matchesHistoricalOrderA("A", { ...order, riskPolicy: { ...riskPolicy, settlementDays: 16 } }, hold, event), false);
+});

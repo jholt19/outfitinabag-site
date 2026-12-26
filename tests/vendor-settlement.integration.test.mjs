@@ -675,6 +675,14 @@ test("runner verifies fixture scope, fails closed on carrier evidence, and repla
       await prisma.shipmentLine.updateMany({ where: { shipmentId: ids[2] }, data: { quantity: 1 } });
       assert.equal(await batch(), "out-of-scope");
       await prisma.shipmentLine.updateMany({ where: { shipmentId: ids[2] }, data: { quantity: 2 } });
+      for (const label of ["A", "B"]) {
+        const { order } = snapshot[label];
+        await prisma.order.update({ where: { id: order.id }, data: {
+          riskPolicy: { ...order.riskPolicy, marketTimeZone: "UTC" },
+        } });
+        assert.equal(await batch(), "out-of-scope");
+        await prisma.order.update({ where: { id: order.id }, data: { riskPolicy: order.riskPolicy } });
+      }
       assert.equal(lookups, 1);
       status = "DELIVERED";
       assert.equal(await batch(), "verified");
