@@ -31,6 +31,20 @@ export function marketplaceSiteOrigin(fallback: string, env: NodeJS.ProcessEnv =
   return env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "") || fallback;
 }
 
+export function verifiedPreviewCheckoutOrigin(requestUrl: string, env: NodeJS.ProcessEnv = process.env) {
+  const origin = marketplaceSiteOrigin("", env);
+  if (env.VERCEL_ENV !== "preview" ||
+      env.VERCEL_GIT_COMMIT_REF !== "codex/marketplace-launch-reconciliation" ||
+      !/^outfitinabag-site-svnk-[a-z0-9]+-jholt19s-projects\.vercel\.app$/.test(env.VERCEL_URL ?? "") ||
+      !/^[a-f0-9]{40}$/.test(env.MARKETPLACE_PREVIEW_CHECKOUT_COMMIT ?? "") ||
+      env.VERCEL_GIT_COMMIT_SHA !== env.MARKETPLACE_PREVIEW_CHECKOUT_COMMIT ||
+      new URL(requestUrl).origin !== origin ||
+      env.MARKETPLACE_MARKET_TIME_ZONE !== "America/Chicago") {
+    throw new Error("Restricted Preview checkout configuration is not verified.");
+  }
+  return origin;
+}
+
 export function marketplaceEmailSender(fallback: string, env: NodeJS.ProcessEnv = process.env) {
   return env.VERCEL_ENV === "preview" ? "onboarding@resend.dev" : env.EMAIL_FROM || fallback;
 }

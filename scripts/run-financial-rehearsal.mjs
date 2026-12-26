@@ -1,3 +1,4 @@
+import { isDeepStrictEqual as samePolicy } from "node:util";
 import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
 import Stripe from "stripe";
@@ -30,12 +31,15 @@ export async function inspect(prisma, stripe, numbers, recordedPolicy) {
       },
     });
     const policy = recordedPolicy(order?.riskPolicy);
+    // The consumed hold and its exact signed event pin #1002 to a single Stripe session.
+    const historicalUtc = label === "A" && order?.orderNumber === 1002 &&
+      order.checkoutHoldId === "cmy11rbp6000173qq983zgagv" && policy?.marketTimeZone === "UTC";
     check(order?.orderNumber !== 1001 && order?.status === "paid" && order.currency === "usd" &&
       order.settlementType === "PLATFORM" && order.stripeSessionId.startsWith("cs_test_") &&
       order.checkoutHoldId && order.amountTotal === expected.charge && order.merchandiseCents === expected.charge &&
       order.discountCents === expected.discount && order.shippingCents === 0 && order.taxCents === 0 &&
       (label === "A" ? order.promoCode === "PREVIEWFINA10" : !order.promoCode) &&
-      policy?.marketTimeZone === "America/Chicago" && policy.returnDays === 14 && policy.settlementDays === 15 &&
+      (policy?.marketTimeZone === "America/Chicago" || historicalUtc) && policy.returnDays === 14 && policy.settlementDays === 15 &&
       (!order.settlementRisk || order.settlementRisk === "REFUND_STAGED") && order.items.length === expected.lines.length &&
       order.transfers.length === expected.lines.length && order.refunds.length <= 1, "Unexpected order or policy.");
     const refund = order.refunds[0];
@@ -71,6 +75,13 @@ export async function inspect(prisma, stripe, numbers, recordedPolicy) {
     const hold = await prisma.checkoutHold.findUnique({ where: { id: order.checkoutHoldId } });
     check(hold?.status === "CONSUMED" && hold.stripeSessionId === order.stripeSessionId &&
       !hold.activeUserId && hold.userId === order.clerkUserId, "Unexpected checkout hold.");
+    if (historicalUtc) {
+      const event = await prisma.paymentEvent.findUnique({ where: { stripeEventId: "evt_1Uq3UMDGcGBkKPiV9AmW606u" } });
+      check(event?.orderId === order.id && event.objectId === hold.stripeSessionId &&
+        event.type === "checkout.session.completed" && event.liveMode === false &&
+        recordedPolicy(hold.snapshot?.riskPolicy)?.marketTimeZone === "UTC" &&
+        samePolicy(hold.snapshot.riskPolicy, order.riskPolicy), "Historical Order A session or policy changed.");
+    }
     const session = await stripe.checkout.sessions.retrieve(order.stripeSessionId);
     const payment = await stripe.paymentIntents.retrieve(order.stripePaymentId, { expand: ["latest_charge"] });
     const charge = payment.latest_charge;

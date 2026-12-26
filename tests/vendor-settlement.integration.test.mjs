@@ -573,6 +573,7 @@ test("runner verifies fixture scope, fails closed on carrier evidence, and repla
   const numbers = { A: 2001, B: 2002 };
   for (const [label, plan] of Object.entries(orders)) {
     const hold = await prisma.checkoutHold.create({ data: {
+      ...(label === "A" ? { id: "cmy11rbp6000173qq983zgagv" } : {}),
       status: "CONSUMED", userId: "runner-buyer", stripeSessionId: `cs_test_runner_${label}`, expiresAt: new Date(), snapshot: {},
     } });
     await prisma.order.create({ data: {
@@ -689,6 +690,27 @@ test("runner verifies fixture scope, fails closed on carrier evidence, and repla
     const events = await prisma.carrierDeliveryEvent.findMany({ where: { shipmentId: { in: ids } } });
     assert.deepEqual(events.map(({ id }) => id).sort(), ids.map((id) => `shippo-sandbox:${id}:delivered`).sort());
     assert.deepEqual(await read(), snapshot);
+    const historicalPolicy = { ...snapshot.A.order.riskPolicy, marketTimeZone: "UTC" };
+    await prisma.checkoutHold.update({ where: { id: snapshot.A.order.checkoutHoldId }, data: { snapshot: { riskPolicy: historicalPolicy } } });
+    await prisma.order.update({ where: { id: snapshot.A.order.id }, data: { riskPolicy: historicalPolicy } });
+    await prisma.paymentEvent.update({ where: { stripeEventId: "evt_runner_A" },
+      data: { stripeEventId: "evt_1Uq3UMDGcGBkKPiV9AmW606u" } });
+    await assert.rejects(read(), /Unexpected order or policy/);
+    const historical = scoped.$extends({ query: { order: { async findUnique({ args, query }) {
+      if (args.where.orderNumber !== 1002) return query(args);
+      const order = await query({ ...args, where: { orderNumber: numbers.A } });
+      return { ...order, orderNumber: 1002 };
+    } } } });
+    const readHistorical = () => inspect(historical, stripe, { A: 1002, B: numbers.B }, recordedPolicy);
+    assert.equal((await readHistorical()).A.policy.marketTimeZone, "UTC");
+    await prisma.paymentEvent.update({ where: { stripeEventId: "evt_1Uq3UMDGcGBkKPiV9AmW606u" },
+      data: { objectId: "cs_test_wrong_session" } });
+    await assert.rejects(readHistorical(), /Historical Order A session or policy changed/);
+    await prisma.paymentEvent.update({ where: { stripeEventId: "evt_1Uq3UMDGcGBkKPiV9AmW606u" },
+      data: { objectId: snapshot.A.order.stripeSessionId } });
+    await prisma.order.update({ where: { id: snapshot.B.order.id }, data: { riskPolicy: historicalPolicy } });
+    await assert.rejects(readHistorical(), /Unexpected order or policy/);
+
   } finally {
     globalThis.fetch = previousFetch;
   }

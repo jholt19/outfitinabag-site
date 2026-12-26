@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { Prisma, type CheckoutHold } from "@prisma/client";
 import type Stripe from "stripe";
 import { prisma } from "@/lib/prisma";
@@ -28,6 +29,7 @@ type Snapshot = {
 };
 
 export class CheckoutUnavailable extends Error {}
+export class CheckoutPreviewMismatch extends CheckoutUnavailable {}
 
 export function checkoutSnapshot(hold: CheckoutHold) {
   // Only reserveCheckout writes this immutable snapshot.
@@ -42,12 +44,22 @@ export async function reserveCheckout(input: {
   baseUrl: string;
   countries: Snapshot["countries"];
   shippingRates?: string[];
+  requireMatchingPreviewHold?: boolean;
 }) {
   const active = () => prisma.checkoutHold.findUnique({ where: { activeUserId: input.userId } });
+  const currentPolicy = input.requireMatchingPreviewHold ? await purchasePolicy() : undefined;
+  const reuse = (hold: CheckoutHold) => {
+    const snapshot = checkoutSnapshot(hold);
+    if (currentPolicy && (snapshot.baseUrl !== input.baseUrl ||
+        !isDeepStrictEqual(snapshot.riskPolicy, currentPolicy))) {
+      throw new CheckoutPreviewMismatch("An existing checkout uses different Preview settings.");
+    }
+    return hold;
+  };
   const existing = await active();
-  if (existing) return existing;
+  if (existing) return reuse(existing);
 
-  const riskPolicy = await purchasePolicy();
+  const riskPolicy = currentPolicy ?? await purchasePolicy();
   try {
     return await prisma.$transaction(async (tx) => {
       const cart = input.bundleId ? null : await tx.cart.findUnique({
@@ -146,7 +158,7 @@ export async function reserveCheckout(input: {
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
       const winner = await active();
-      if (winner) return winner;
+      if (winner) return reuse(winner);
     }
     throw error;
   }

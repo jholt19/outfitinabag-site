@@ -1,7 +1,7 @@
-import { marketplaceSiteOrigin } from "@/lib/preview-isolation";
+import { marketplaceSiteOrigin, verifiedPreviewCheckoutOrigin } from "@/lib/preview-isolation";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import type Stripe from "stripe";
-import { checkoutSnapshot, CheckoutUnavailable, createHeldSession, reserveCheckout } from "@/lib/checkout-holds";
+import { checkoutSnapshot, CheckoutPreviewMismatch, CheckoutUnavailable, createHeldSession, reserveCheckout } from "@/lib/checkout-holds";
 import { refreshConnectCapabilities } from "@/lib/connect-capabilities";
 import { prisma } from "@/lib/prisma";
 import { checkoutSandbox } from "@/lib/checkout-sandbox";
@@ -35,6 +35,8 @@ export async function POST(req: Request) {
   if (!userId) return Response.redirect(`${baseUrl()}/account`, 303);
 
   try {
+    const restrictedPreview = process.env.VERCEL_ENV === "preview";
+    const checkoutOrigin = restrictedPreview ? verifiedPreviewCheckoutOrigin(req.url) : baseUrl();
     const form = await req.formData();
     const bundleId = form.get("cart") === "true" ? null : String(form.get("bundleId") ?? "");
     if (bundleId === "") return Response.json({ error: "Choose an outfit first." }, { status: 400 });
@@ -43,7 +45,8 @@ export async function POST(req: Request) {
       userId, bundleId,
       promoCode: String(form.get("promo") ?? "").trim().toUpperCase(),
       email: user?.primaryEmailAddress?.emailAddress,
-      baseUrl: baseUrl(),
+      baseUrl: checkoutOrigin,
+      requireMatchingPreviewHold: restrictedPreview,
       shippingRates,
       countries: countries as Stripe.Checkout.SessionCreateParams.ShippingAddressCollection.AllowedCountry[],
     };
@@ -72,6 +75,9 @@ export async function POST(req: Request) {
     }
     return Response.redirect(session.url, 303);
   } catch (error) {
+    if (error instanceof CheckoutPreviewMismatch) {
+      return Response.json({ error: error.message }, { status: 409 });
+    }
     if (error instanceof CheckoutUnavailable) {
       return Response.redirect(`${baseUrl()}/bag?cartError=reservation`, 303);
     }

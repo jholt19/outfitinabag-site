@@ -120,7 +120,17 @@ test("one idempotent discounted multi-vendor checkout consumes holds and sends o
   });
   request.promoCode = promo.code;
 
-  const holds = await Promise.all([reserveCheckout(request), reserveCheckout(request)]);
+  request.baseUrl = "https://approved-preview.example.invalid";
+  request.requireMatchingPreviewHold = true;
+  const previousZone = process.env.MARKETPLACE_MARKET_TIME_ZONE;
+  process.env.MARKETPLACE_MARKET_TIME_ZONE = "America/Chicago";
+  let holds;
+  try {
+    holds = await Promise.all([reserveCheckout(request), reserveCheckout(request)]);
+  } finally {
+    if (previousZone === undefined) delete process.env.MARKETPLACE_MARKET_TIME_ZONE;
+    else process.env.MARKETPLACE_MARKET_TIME_ZONE = previousZone;
+  }
   assert.equal(holds[0].id, holds[1].id);
   const hold = holds[0];
   const sessionId = `cs_test_${hold.id}`;
@@ -150,6 +160,9 @@ test("one idempotent discounted multi-vendor checkout consumes holds and sends o
   assert.deepEqual(sessions.map(({ id }) => id), [sessionId, sessionId]);
   assert.equal(writes.size, 3);
   const options = writes.get(`hold:${hold.id}:session`);
+  assert.equal(options.success_url, `${request.baseUrl}/success?session_id={CHECKOUT_SESSION_ID}`);
+  assert.equal(options.cancel_url, `${request.baseUrl}/bag`);
+  assert.equal(hold.snapshot.riskPolicy.marketTimeZone, "America/Chicago");
   assert.equal(options.payment_intent_data.transfer_group, `hold_${hold.id}`);
   assert.equal(options.payment_intent_data.transfer_data, undefined);
   assert.deepEqual(options.shipping_address_collection.allowed_countries, ["US"]);
@@ -163,13 +176,21 @@ test("one idempotent discounted multi-vendor checkout consumes holds and sends o
     collected_information: { shipping_details: { name: "Test Buyer", address: { line1: "1 Test St", country: "US" } } },
   };
   const event = { stripeEventId: `evt_${hold.id}`, type: "checkout.session.completed", objectId: session.id, liveMode: false };
-  const results = await Promise.all([
-    finalizeOrder(stripe, session, event), finalizeOrder(stripe, session, event), finalizeOrder(stripe, session),
-  ]);
+  process.env.MARKETPLACE_MARKET_TIME_ZONE = "UTC";
+  let results;
+  try {
+    results = await Promise.all([
+      finalizeOrder(stripe, session, event), finalizeOrder(stripe, session, event), finalizeOrder(stripe, session),
+    ]);
+  } finally {
+    if (previousZone === undefined) delete process.env.MARKETPLACE_MARKET_TIME_ZONE;
+    else process.env.MARKETPLACE_MARKET_TIME_ZONE = previousZone;
+  }
   assert.equal(new Set(results.map(({ id }) => id)).size, 1);
   const order = await prisma.order.findUnique({
     where: { stripeSessionId: session.id }, include: { paymentEvents: true, transfers: true, items: true },
   });
+  assert.deepEqual(order.riskPolicy, hold.snapshot.riskPolicy);
   assert.equal(order.platformFeeCents, 1800);
   assert.equal(order.items.find((item) => item.bundleId === products[0].id)?.image, "/outfits/cas-1.jpg");
   assert.deepEqual(order.transfers.map(({ amountCents }) => amountCents).sort(), [3200, 4000]);
@@ -302,5 +323,30 @@ test("unapproved vendors cannot reserve published inventory for checkout", setti
     await assert.rejects(reserveCheckout(input(product.id)), /cannot accept payments/);
     const current = await prisma.bundle.findUniqueOrThrow({ where: { id: product.id } });
     assert.equal(current.reservedStock, 0);
+  }
+});
+
+test("restricted Preview rejects an older origin or policy without changing the existing hold", settings, async () => {
+  const product = await bundle(2);
+  const request = input(product.id);
+  const previousZone = process.env.MARKETPLACE_MARKET_TIME_ZONE;
+  try {
+    for (const [originalOrigin, zone] of [
+      ["https://old-preview.example.invalid", "America/Chicago"],
+      ["https://approved-preview.example.invalid", "UTC"],
+    ]) {
+      process.env.MARKETPLACE_MARKET_TIME_ZONE = zone;
+      const original = await reserveCheckout({ ...request, userId: crypto.randomUUID(), baseUrl: originalOrigin });
+      const saved = await prisma.checkoutHold.update({ where: { id: original.id },
+        data: { stripeCreateAt: new Date(), stripeSessionId: `cs_test_${original.id}` } });
+      process.env.MARKETPLACE_MARKET_TIME_ZONE = "America/Chicago";
+      await assert.rejects(reserveCheckout({ ...request, userId: original.userId,
+        baseUrl: "https://approved-preview.example.invalid", requireMatchingPreviewHold: true }), /different Preview settings/);
+      assert.deepEqual(await prisma.checkoutHold.findUnique({ where: { id: original.id } }), saved);
+    }
+    assert.equal((await prisma.bundle.findUniqueOrThrow({ where: { id: product.id } })).reservedStock, 2);
+  } finally {
+    if (previousZone === undefined) delete process.env.MARKETPLACE_MARKET_TIME_ZONE;
+    else process.env.MARKETPLACE_MARKET_TIME_ZONE = previousZone;
   }
 });
