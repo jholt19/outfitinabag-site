@@ -3,11 +3,10 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/admin";
 import { prisma } from "@/lib/prisma";
-import { checkoutSandbox } from "@/lib/checkout-sandbox";
 import { approveShipmentReturn } from "@/lib/return-foundation";
 import { updateReturn } from "@/lib/return-management";
 import { verifyDelivery } from "@/lib/shipment-workflow";
-import { stageMerchandiseRefund } from "@/lib/settlement-adjustments";
+import { RefundStagingForm } from "./refund-staging-form";
 
 async function manageReturn(form: FormData) {
   "use server";
@@ -20,18 +19,6 @@ async function manageReturn(form: FormData) {
   if (operation === "DENY" || operation === "RESOLVE" || operation === "CLOSE") {
     await updateReturn({ id, actorId: userId, role: "admin", event: operation, detail });
   }
-  revalidatePath("/admin/returns");
-}
-
-async function approveRefund(form: FormData) {
-  "use server";
-  const { userId } = await requireAdmin();
-  if (!checkoutSandbox()) throw new Error("Sandbox refunds are unavailable.");
-  const id = String(form.get("id"));
-  const item = String(form.get("item"));
-  const row = await prisma.returnRequest.findUniqueOrThrow({ where: { id }, select: { orderId: true } });
-  await stageMerchandiseRefund({ orderId: row.orderId, orderItemId: item, returnRequestId: id,
-    quantity: Number(form.get("quantity")), shippingCents: Number(form.get("shipping")), taxCents: Number(form.get("tax")), requestKey: `return-${id}`, actorId: userId });
   revalidatePath("/admin/returns");
 }
 
@@ -68,8 +55,14 @@ async function releaseHold(form: FormData) {
   revalidatePath("/admin/returns");
 }
 
-export default async function AdminReturns() {
+export default async function AdminReturns({ searchParams }: { searchParams: Promise<{ stagedRefund?: string }> }) {
   await requireAdmin();
+  const { stagedRefund } = await searchParams;
+  const receipt = typeof stagedRefund === "string" && /^[a-z0-9_-]{1,80}$/i.test(stagedRefund)
+    ? await prisma.orderRefund.findFirst({
+      where: { id: stagedRefund, returnRequestId: { not: null }, status: "APPROVED", stripeRefundId: null, executionApproved: true },
+      select: { id: true, merchandiseCents: true, shippingCents: true, taxCents: true, currency: true },
+    }) : null;
   const now = new Date();
   const [rows, shipments, recovery, ledger, notes] = await Promise.all([
     prisma.returnRequest.findMany({ orderBy: { requestedAt: "desc" }, take: 100, select: {
@@ -90,6 +83,11 @@ export default async function AdminReturns() {
   return <main className="mx-auto max-w-5xl space-y-7 px-4 py-10">
     <Link href="/admin/orders" className="underline">Admin orders</Link>
     <h1 className="text-3xl font-semibold">Returns administration</h1>
+    {receipt && <p role="status" className="rounded-xl bg-emerald-50 p-4">
+      Sandbox refund staged: {receipt.id} · {new Intl.NumberFormat("en-US", {
+        style: "currency", currency: receipt.currency.toUpperCase(),
+      }).format((receipt.merchandiseCents + receipt.shippingCents + receipt.taxCents) / 100)}. Stripe refund has not been issued.
+    </p>}
     <section className="space-y-2 rounded-xl border p-4">
       <h2 className="text-xl font-semibold">Refund and recovery records</h2>
       {ledger.map((total) => <p key={`${total.kind}-${total.currency}`}>{total.kind} · {total._sum.amountCents} {total.currency} cents</p>)}
@@ -139,13 +137,11 @@ export default async function AdminReturns() {
           <textarea name="detail" required aria-label="Decision or instructions" className="rounded border p-2" />
           <button className="w-fit rounded-full border px-3">Save decision</button>
         </form>}
-        {row.status === "INSPECTED" && row.lines.length === 1 && <form action={approveRefund} className="flex flex-wrap gap-2">
-          <input type="hidden" name="id" value={row.id} /><input type="hidden" name="item" value={row.lines[0].orderItemId} />
-          <label>Refund merchandise quantity <input name="quantity" type="number" min="1" max={row.lines[0].quantity} defaultValue={row.lines[0].quantity} required /></label>
-          {process.env.MARKETPLACE_REFUND_SHIPPING === "admin" && <label>Approved shipping cents <input name="shipping" type="number" min="0" defaultValue={0} required /></label>}
-          {process.env.MARKETPLACE_REFUND_TAX === "admin" && <label>Approved tax cents <input name="tax" type="number" min="0" defaultValue={0} required /></label>}
-          <button className="rounded-full border px-3">Approve sandbox refund</button>
-        </form>}
+        {row.status === "INSPECTED" && row.lines.length === 1 && (
+          <RefundStagingForm returnId={row.id} itemId={row.lines[0].orderItemId} quantity={row.lines[0].quantity}
+            allowShipping={process.env.MARKETPLACE_REFUND_SHIPPING === "admin"}
+            allowTax={process.env.MARKETPLACE_REFUND_TAX === "admin"} />
+        )}
         <details><summary>Audit history</summary>
           {audits.filter((entry) => entry.subjectId === row.id).map((entry) => <p key={entry.id}>{entry.createdAt.toISOString()} · {entry.kind} · {entry.actorId} · {JSON.stringify(entry.detail)}</p>)}
         </details>
