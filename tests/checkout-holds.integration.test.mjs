@@ -276,6 +276,14 @@ test("one idempotent discounted multi-vendor checkout consumes holds and sends o
   assert.equal(journal.find((entry) => entry.kind === "MERCHANDISE_DISCOUNT").amountCents, 1000n);
   assert.equal(journal.find((entry) => entry.kind === "CUSTOMER_REFUND").amountCents, 4000n);
   assert.equal(journal.find((entry) => entry.kind === "COMMISSION_REFUNDED").amountCents, 800n);
+  const { payoutEntries, byVendor, summarize, legacyOrder } = await import("../lib/payout-balances.ts");
+  const admin = byVendor(await payoutEntries({ orderId: order.id }));
+  assert.equal(admin.get(products[0].vendorId).pending, 0);
+  assert.equal(admin.get(products[1].vendorId).pending, 4000);
+  for (const { vendorId } of products) {
+    assert.deepEqual(summarize(await payoutEntries({ vendorId })), admin.get(vendorId));
+  }
+  assert.equal(await prisma.orderItem.count({ where: { orderId: order.id, order: legacyOrder } }), 0);
   const vendorPayables = await prisma.vendorTransfer.findMany({ where: { orderId: order.id } });
   assert.equal(vendorPayables.find((entry) => entry.vendorId === products[0].vendorId).amountCents, 0);
   assert.equal(vendorPayables.find((entry) => entry.vendorId === products[1].vendorId).amountCents, 4000);

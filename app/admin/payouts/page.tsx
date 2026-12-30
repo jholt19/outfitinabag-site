@@ -1,3 +1,4 @@
+import { byVendor, emptyBalance, payoutEntries, summarize } from "@/lib/payout-balances";
 import { requireAdmin } from "@/lib/admin";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
@@ -16,34 +17,9 @@ export default async function AdminPayoutsPage() {
     select: { id: true, name: true, email: true },
   });
 
-  // Pull all payout items for paid orders
-  const items = await prisma.orderItem.findMany({
-    where: {
-      order: { is: { status: "paid" } },
-    },
-    select: {
-      vendorId: true,
-      vendorPayoutCents: true,
-      payoutStatus: true,
-      order: { select: { financialVersion: true } },
-    },
-  });
-
-  const pendingByVendor = new Map<string, { cents: number; count: number }>();
-  const paidByVendor = new Map<string, { cents: number; count: number }>();
-
-  const vendorsWithLegacyPending = new Set<string>();
-  for (const it of items) {
-    if (it.payoutStatus !== "PAID" && !it.order.financialVersion) {
-      vendorsWithLegacyPending.add(it.vendorId);
-    }
-    const amt = it.vendorPayoutCents ?? 0;
-    const map = it.payoutStatus === "PAID" ? paidByVendor : pendingByVendor;
-    const cur = map.get(it.vendorId) ?? { cents: 0, count: 0 };
-    cur.cents += amt;
-    cur.count += 1;
-    map.set(it.vendorId, cur);
-  }
+  const rows = await payoutEntries({ all: true });
+  const balances = byVendor(rows);
+  const totals = summarize(rows);
 
   return (
     <main style={{ maxWidth: 1100, margin: "0 auto", padding: 24 }}>
@@ -51,7 +27,9 @@ export default async function AdminPayoutsPage() {
         <div>
           <h1 style={{ margin: 0 }}>Admin • Payouts</h1>
           <p style={{ marginTop: 8, color: "#666" }}>
-            Use <b>Mark Paid</b> only for reconciled legacy payments. New settlement entries describe transfers to Stripe balances.
+            Pending USD · {fmtCents(totals.pending)} including holds. Stripe transfers are net of reversals.
+            Bank payouts and destination charges are separate. Use Mark Paid only for reconciled legacy payments.
+            {totals.review > 0 && <strong> Excluded pending review · {totals.review} records</strong>}
           </p>
         </div>
         <Link href="/admin/payouts/settlement" className="underline">Settlement review</Link>
@@ -66,48 +44,38 @@ export default async function AdminPayoutsPage() {
             <tr style={{ background: "#f9fafb", textAlign: "left" }}>
               <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Vendor</th>
               <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Email</th>
-              <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Pending</th>
-              <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Paid</th>
-              <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Items</th>
+              <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Stripe pending</th>
+              <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Stripe transferred</th>
+              <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Legacy pending</th>
+              <th style={{ padding: 12 }}>Legacy paid</th>
               <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Actions</th>
             </tr>
           </thead>
 
           <tbody>
             {vendors.map((v) => {
-              const pending = pendingByVendor.get(v.id) ?? { cents: 0, count: 0 };
-              const paid = paidByVendor.get(v.id) ?? { cents: 0, count: 0 };
-              const hasPending = vendorsWithLegacyPending.has(v.id);
-
+              const balance = balances.get(v.id) ?? emptyBalance();
               return (
                 <tr key={v.id}>
                   <td style={{ padding: 12, borderBottom: "1px solid #e5e7eb", fontWeight: 900 }}>{v.name}</td>
                   <td style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>{v.email}</td>
-                  <td style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>{fmtCents(pending.cents)}</td>
-                  <td style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>{fmtCents(paid.cents)}</td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>{fmtCents(balance.pending - balance.legacyPending)}</td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>{fmtCents(balance.paid - balance.legacyPaid)}</td>
                   <td style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>
-                    {pending.count + paid.count}
+                    {fmtCents(balance.legacyPending)}
+                  </td>
+                  <td style={{ padding: 12 }}>{fmtCents(balance.legacyPaid)}
                   </td>
                   <td style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>
-                    <form action={markVendorPaid}>
-                      <input type="hidden" name="vendorId" value={v.id} />
-                      <button
-                        type="submit"
-                        disabled={!hasPending}
-                        style={{
-                          padding: "8px 10px",
-                          borderRadius: 10,
-                          border: "none",
-                          background: hasPending ? "#111" : "#999",
-                          color: "white",
-                          fontWeight: 900,
-                          cursor: hasPending ? "pointer" : "not-allowed",
-                          opacity: hasPending ? 1 : 0.6,
-                        }}
-                      >
-                        Mark Paid
-                      </button>
-                    </form>
+                    {balance.legacyPending > 0 && (
+                      <form action={markVendorPaid}>
+                        <input type="hidden" name="vendorId" value={v.id} />
+                        <button type="submit" className="rounded-lg bg-black px-3 py-2 text-white">
+                          Mark legacy paid
+                        </button>
+                      </form>
+                    )}
+                    {balance.review > 0 && <Link href="/admin/payouts/settlement">Review settlement</Link>}
                   </td>
                 </tr>
               );
@@ -115,7 +83,7 @@ export default async function AdminPayoutsPage() {
 
             {vendors.length === 0 && (
               <tr>
-                <td colSpan={6} style={{ padding: 16, opacity: 0.7 }}>
+                <td colSpan={7} style={{ padding: 16, opacity: 0.7 }}>
                   No vendors yet.
                 </td>
               </tr>

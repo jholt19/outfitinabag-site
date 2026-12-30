@@ -30,7 +30,18 @@ globalThis.marketplaceAuthorizationMocks = {
         return { id: "application", ...data };
       },
     },
+    vendorTransfer: {
+      findMany: async ({ where }) => {
+        privateReads++;
+        assert.equal(where.vendorId, vendor.id);
+        return [];
+      },
+    },
     orderItem: {
+      count: async ({ where }) => {
+        assert.equal(where.vendorId, vendor.id);
+        return 1;
+      },
       findMany: async () => {
         privateReads++;
         return [{ vendorPayoutCents: 80, payoutStatus: "PENDING" }];

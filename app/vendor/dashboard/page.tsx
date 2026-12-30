@@ -1,3 +1,4 @@
+import { payoutEntries, summarize } from "@/lib/payout-balances";
 import { ownedVendor } from "@/lib/authorization";
 import { checkoutSandbox } from "@/lib/checkout-sandbox";
 import { connectCapabilityFlags, refreshConnectCapabilities } from "@/lib/connect-capabilities";
@@ -102,9 +103,10 @@ export default async function VendorDashboardPage({ searchParams }: PageProps<"/
     take: 25,
   });
 
-  let totalRevenue = 0;
-  let pendingPayouts = 0;
-  let paidOut = 0;
+  const entries = await payoutEntries({ vendorId });
+  const { pending: pendingPayouts, paid: paidOut, legacyPaid, legacyPending, review } = summarize(entries);
+  const totalRevenue = pendingPayouts + paidOut;
+  const orderCount = new Set(entries.map((row) => row.orderId)).size;
   let shippedCount = 0;
   let deliveredCount = 0;
   let processingCount = 0;
@@ -112,12 +114,6 @@ export default async function VendorDashboardPage({ searchParams }: PageProps<"/
   const bundleSales: Record<string, number> = {};
 
   for (const item of items) {
-    const amount = item.vendorPayoutCents ?? 0;
-    totalRevenue += amount;
-
-    if (item.payoutStatus === "PAID") paidOut += amount;
-    else pendingPayouts += amount;
-
     if (item.fulfillmentStatus === "SHIPPED") shippedCount++;
     if (item.fulfillmentStatus === "DELIVERED") deliveredCount++;
 
@@ -132,7 +128,7 @@ export default async function VendorDashboardPage({ searchParams }: PageProps<"/
   }
 
   const averageOrderValue =
-    items.length > 0 ? Math.round(totalRevenue / items.length) : 0;
+    orderCount > 0 ? Math.round(totalRevenue / orderCount) : 0;
 
   const topSellingBundle =
     Object.entries(bundleSales).sort((a, b) => b[1] - a[1])[0]?.[0] ||
@@ -146,13 +142,17 @@ export default async function VendorDashboardPage({ searchParams }: PageProps<"/
   thisMonth.setDate(1);
   thisMonth.setHours(0, 0, 0, 0);
 
-  const monthlyRevenue = items
-    .filter((item) => item.createdAt >= thisMonth)
-    .reduce((sum, item) => sum + (item.vendorPayoutCents || 0), 0);
+  const month = summarize(entries.filter((row) => row.createdAt >= thisMonth));
+  const monthlyRevenue = month.pending + month.paid;
 
   return (
     <main className="mx-auto max-w-7xl px-4 pb-14 pt-6 sm:px-6 lg:px-8">
       <Link href="/vendor/finances" className="mb-4 mr-4 inline-block underline">Vendor finances</Link>
+      <p className="my-3 text-sm text-neutral-600">
+        USD · Stripe transfers reflect reversals. Bank payouts and destination charges are separate.
+        {legacyPending + legacyPaid > 0 && <> Includes legacy pending {fmtCents(legacyPending)} and paid {fmtCents(legacyPaid)}.</>}
+        {review > 0 && <> Excluded pending review · {review} records.</>}
+      </p>
       <Link href="/vendor/returns" className="mb-4 mr-4 inline-block underline">Shipments and returns</Link>
 
       <section className="rounded-[32px] border border-black/10 bg-[#f7f5f2] p-6 sm:p-8">
@@ -260,7 +260,7 @@ export default async function VendorDashboardPage({ searchParams }: PageProps<"/
       <section className="mt-8 grid gap-4 md:grid-cols-4">
         <div className="rounded-[24px] border border-black/10 bg-white p-5">
           <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-neutral-500">
-            Total Revenue
+            Net vendor balance
           </div>
           <div className="mt-2 text-3xl font-semibold tracking-[-0.04em] text-black">
             {fmtCents(totalRevenue)}
@@ -269,7 +269,7 @@ export default async function VendorDashboardPage({ searchParams }: PageProps<"/
 
         <div className="rounded-[24px] border border-black/10 bg-white p-5">
           <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-neutral-500">
-            Pending Payouts
+            Pending including holds
           </div>
           <div className="mt-2 text-3xl font-semibold tracking-[-0.04em] text-black">
             {fmtCents(pendingPayouts)}
@@ -278,7 +278,7 @@ export default async function VendorDashboardPage({ searchParams }: PageProps<"/
 
         <div className="rounded-[24px] border border-black/10 bg-white p-5">
           <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-neutral-500">
-            Paid Out
+            Transferred or paid
           </div>
           <div className="mt-2 text-3xl font-semibold tracking-[-0.04em] text-black">
             {fmtCents(paidOut)}
@@ -287,7 +287,7 @@ export default async function VendorDashboardPage({ searchParams }: PageProps<"/
 
         <div className="rounded-[24px] border border-black/10 bg-white p-5">
           <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-neutral-500">
-            Avg Order Value
+            Average per order
           </div>
           <div className="mt-2 text-3xl font-semibold tracking-[-0.04em] text-black">
             {fmtCents(averageOrderValue)}
@@ -298,7 +298,7 @@ export default async function VendorDashboardPage({ searchParams }: PageProps<"/
       <section className="mt-4 grid gap-4 md:grid-cols-3">
         <div className="rounded-[24px] border border-black/10 bg-white p-5">
           <div className="text-xs font-semibold uppercase tracking-[0.14em] text-neutral-500">
-            Monthly Revenue
+            This month’s orders
           </div>
 
           <div className="mt-2 text-3xl font-semibold text-black">

@@ -1,3 +1,4 @@
+import { payoutEntries, groupBalances, emptyBalance } from "@/lib/payout-balances";
 import { ownedVendor } from "@/lib/authorization";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
@@ -113,6 +114,8 @@ export default async function VendorOrdersPage() {
         select: {
           id: true,
           orderNumber: true,
+          settlementType: true,
+          financialVersion: true,
           createdAt: true,
           email: true,
           amountTotal: true,
@@ -122,6 +125,7 @@ export default async function VendorOrdersPage() {
     },
   });
 
+  const balances = groupBalances(await payoutEntries({ vendorId: vendor.id }), "orderId");
   const byOrder = new Map<string, typeof items>();
 
   for (const item of items) {
@@ -135,24 +139,15 @@ export default async function VendorOrdersPage() {
     .map(([orderId, orderItems]) => {
       const order = orderItems[0]?.order;
 
-      const payoutTotal = orderItems.reduce(
-        (sum, item) => sum + (item.vendorPayoutCents ?? 0),
-        0
-      );
-
-      const pending = orderItems
-        .filter((item) => item.payoutStatus !== "PAID")
-        .reduce((sum, item) => sum + (item.vendorPayoutCents ?? 0), 0);
-
-      const paid = orderItems
-        .filter((item) => item.payoutStatus === "PAID")
-        .reduce((sum, item) => sum + (item.vendorPayoutCents ?? 0), 0);
+      const { pending, paid, review, count } = balances.get(orderId) ?? emptyBalance();
+      const payoutTotal = pending + paid;
 
       return {
         orderId,
         order,
         orderItems,
         payoutTotal,
+        unavailable: !count || review > 0,
         pending,
         paid,
       };
@@ -237,16 +232,18 @@ export default async function VendorOrdersPage() {
                   </div>
 
                   <div className="mt-2 text-3xl font-semibold tracking-[-0.04em] text-black">
-                    {fmtCents(orderGroup.payoutTotal)}
+                    {orderGroup.unavailable ? "See vendor finances" : fmtCents(orderGroup.payoutTotal)}
                   </div>
 
+                  {!orderGroup.unavailable && <>
                   <div className="mt-2 text-sm text-neutral-600">
                     Pending: {fmtCents(orderGroup.pending)}
                   </div>
 
                   <div className="text-sm text-neutral-600">
-                    Paid: {fmtCents(orderGroup.paid)}
+                    Transferred or paid: {fmtCents(orderGroup.paid)}
                   </div>
+                  </>}
                 </div>
               </div>
 
@@ -271,7 +268,7 @@ export default async function VendorOrdersPage() {
                         </div>
 
                         <div className="text-sm text-neutral-600">
-                          Vendor Payout:{" "}
+                          Original vendor share:{" "}
                           {fmtCents(item.vendorPayoutCents ?? 0)}
                         </div>
 
@@ -295,7 +292,7 @@ export default async function VendorOrdersPage() {
 
                       <div className="min-w-[260px] text-right">
                         <div className="text-sm font-semibold uppercase tracking-[0.12em] text-black">
-                          {item.payoutStatus === "PAID"
+                          {item.order.settlementType || item.order.financialVersion != null ? "See vendor finances" : item.payoutStatus === "PAID"
                             ? "PAID ✅"
                             : "PENDING ⏳"}
                         </div>

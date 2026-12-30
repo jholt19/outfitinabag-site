@@ -1,5 +1,6 @@
 "use server";
 
+import { legacyOrder } from "@/lib/payout-balances";
 import { requireAdmin } from "@/lib/admin";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
@@ -10,12 +11,12 @@ export async function markVendorPaid(formData: FormData) {
   const vendorId = String(formData.get("vendorId") || "");
   if (!vendorId) return;
 
-  // Mark all unpaid payout items for this vendor (paid orders only)
+  // Only legacy payments can be reconciled manually.
   await prisma.orderItem.updateMany({
     where: {
       vendorId,
-      payoutStatus: { not: "PAID" },
-      order: { is: { status: "paid", financialVersion: null } },
+      payoutStatus: "PENDING",
+      order: legacyOrder,
     },
     data: {
       payoutStatus: "PAID",

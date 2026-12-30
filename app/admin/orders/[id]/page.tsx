@@ -1,3 +1,4 @@
+import { byVendor, emptyBalance, payoutEntries } from "@/lib/payout-balances";
 import { shippoRehearsalEnabled, shippoRehearsal } from "@/lib/shippo-delivery";
 import { verifyShippoSandboxShipment } from "../actions/verifyShippoSandboxShipment";
 import { openShipping } from "@/lib/shipping-address";
@@ -64,7 +65,8 @@ export default async function AdminOrderDetailPage({
     }
   }
 
-  const byVendor = new Map<
+  const balances = byVendor(await payoutEntries({ orderId: order.id }));
+  const vendors = new Map<
     string,
     { vendorId: string; name: string; email: string; pending: number; paid: number; total: number; count: number }
   >();
@@ -72,28 +74,25 @@ export default async function AdminOrderDetailPage({
   for (const it of order.items) {
     const v = it.vendor;
     const vendorId = it.vendorId;
-    const payout = it.vendorPayoutCents ?? 0;
+    const balance = balances.get(vendorId) ?? emptyBalance();
 
-    if (!byVendor.has(vendorId)) {
-      byVendor.set(vendorId, {
+    if (!vendors.has(vendorId)) {
+      vendors.set(vendorId, {
         vendorId,
         name: v?.name ?? "Unknown vendor",
         email: v?.email ?? "—",
-        pending: 0,
-        paid: 0,
-        total: 0,
+        pending: balance.pending,
+        paid: balance.paid,
+        total: balance.pending + balance.paid,
         count: 0,
       });
     }
 
-    const row = byVendor.get(vendorId)!;
-    row.total += payout;
+    const row = vendors.get(vendorId)!;
     row.count += 1;
-    if (it.payoutStatus === "PAID") row.paid += payout;
-    else row.pending += payout;
   }
 
-  const vendorRows = Array.from(byVendor.values()).sort((a, b) => b.total - a.total);
+  const vendorRows = Array.from(vendors.values()).sort((a, b) => b.total - a.total);
 
   return (
     <main style={{ maxWidth: 1100, margin: "0 auto", padding: 24 }}>
@@ -182,7 +181,7 @@ export default async function AdminOrderDetailPage({
                 <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Vendor</th>
                 <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Email</th>
                 <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Pending</th>
-                <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Paid</th>
+                <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Transferred or paid</th>
                 <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Total</th>
                 <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Actions</th>
               </tr>
@@ -192,11 +191,12 @@ export default async function AdminOrderDetailPage({
                 <tr key={v.vendorId} style={{ borderTop: "1px solid #f1f1f1" }}>
                   <td style={{ padding: 12, fontWeight: 900 }}>{v.name}</td>
                   <td style={{ padding: 12 }}>{v.email}</td>
-                  <td style={{ padding: 12 }}>{fmtCents(v.pending)}</td>
+                  <td style={{ padding: 12 }}>{!balances.has(v.vendorId) || balances.get(v.vendorId)?.review
+                    ? "Check settlement" : fmtCents(v.pending)}</td>
                   <td style={{ padding: 12 }}>{fmtCents(v.paid)}</td>
                   <td style={{ padding: 12, fontWeight: 900 }}>{fmtCents(v.total)}</td>
                   <td style={{ padding: 12 }}>
-                    {v.pending > 0 && !order.financialVersion && order.status === "paid" ? (
+                    {(balances.get(v.vendorId)?.legacyPending ?? 0) > 0 ? (
                       <form action={markVendorPaidForOrder}>
                         <input type="hidden" name="orderId" value={order.id} />
                         <input type="hidden" name="vendorId" value={v.vendorId} />
@@ -204,7 +204,7 @@ export default async function AdminOrderDetailPage({
                           type="submit"
                           style={{ padding: "8px 10px", borderRadius: 10, border: "none", background: "#111", color: "white", fontWeight: 900, cursor: "pointer" }}
                         >
-                          Mark Vendor Paid (this order)
+                          Mark legacy paid (this order)
                         </button>
                       </form>
                     ) : (
@@ -234,7 +234,7 @@ export default async function AdminOrderDetailPage({
                 <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Vendor</th>
                 <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Qty</th>
                 <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Unit</th>
-                <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Vendor Payout</th>
+                <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Original vendor share</th>
                 <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Payout Status</th>
               </tr>
             </thead>
@@ -255,7 +255,7 @@ export default async function AdminOrderDetailPage({
                   <td style={{ padding: 12 }}>{fmtCents(it.unitPrice)}</td>
                   <td style={{ padding: 12 }}>{fmtCents(it.vendorPayoutCents)}</td>
                   <td style={{ padding: 12 }}>
-                    {it.payoutStatus === "PAID"
+                    {order.settlementType || order.financialVersion != null ? "See settlement" : it.payoutStatus === "PAID"
                       ? `PAID ✅${it.paidAt ? ` (${new Date(it.paidAt).toLocaleDateString()})` : ""}`
                       : "PENDING ⏳"}
                   </td>

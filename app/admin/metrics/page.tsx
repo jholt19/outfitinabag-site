@@ -1,3 +1,4 @@
+import { payoutEntries, summarize } from "@/lib/payout-balances";
 import { requireAdmin } from "@/lib/admin";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
@@ -106,19 +107,7 @@ export default async function AdminMetricsPage() {
   const d7 = compute(orders7, TAKE_RATE);
   const d30 = compute(orders30, TAKE_RATE);
 
-  // ✅ Vendor owed/paid (paid orders only)
-  const payoutItems = await prisma.orderItem.findMany({
-    where: { order: { is: { status: "paid" } } },
-    select: { vendorPayoutCents: true, payoutStatus: true },
-  });
-
-  let owed = 0;
-  let paid = 0;
-  for (const it of payoutItems) {
-    const amt = it.vendorPayoutCents ?? 0;
-    if (it.payoutStatus === "PAID") paid += amt;
-    else owed += amt;
-  }
+  const { pending: owed, paid } = summarize(await payoutEntries({ all: true }));
 
   return (
     <main style={{ maxWidth: 1100, margin: "0 auto", padding: 24 }}>
@@ -158,7 +147,7 @@ export default async function AdminMetricsPage() {
         </div>
 
         <div style={{ border: "1px solid #eee", borderRadius: 12, background: "white", padding: 12 }}>
-          <div style={{ fontSize: 12, opacity: 0.7, fontWeight: 900 }}>VENDOR PAID</div>
+          <div style={{ fontSize: 12, opacity: 0.7, fontWeight: 900 }}>TRANSFERRED OR PAID</div>
           <div style={{ fontSize: 18, fontWeight: 950, marginTop: 6 }}>{fmtCents(paid)}</div>
         </div>
       </section>

@@ -1,5 +1,6 @@
 "use server";
 
+import { legacyOrder } from "@/lib/payout-balances";
 import { requireAdmin } from "@/lib/admin";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
@@ -18,7 +19,7 @@ export async function markVendorPaidForOrder(formData: FormData) {
       orderId,
       vendorId,
       payoutStatus: "PENDING",
-      order: { status: "paid", financialVersion: null },
+      order: legacyOrder,
     },
     data: {
       payoutStatus: "PAID",

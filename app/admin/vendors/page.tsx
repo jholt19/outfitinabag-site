@@ -1,3 +1,4 @@
+import { byVendor, emptyBalance, payoutEntries } from "@/lib/payout-balances";
 import Link from "next/link";
 
 import { prisma } from "@/lib/prisma";
@@ -56,6 +57,7 @@ export default async function AdminVendorsPage() {
     },
   });
 
+  const balances = byVendor(await payoutEntries({ all: true }));
   const featuredCount = vendors.filter((vendor) => vendor.isFeatured).length;
 
   return (
@@ -96,10 +98,8 @@ export default async function AdminVendorsPage() {
           </div>
         ) : (
           vendors.map((vendor) => {
-            const totalPayouts = vendor.orderItems.reduce((sum, item) => {
-              return sum + (item.vendorPayoutCents || 0);
-            }, 0);
-
+            const balance = balances.get(vendor.id) ?? emptyBalance();
+            const totalPayouts = balance.pending + balance.paid;
             return (
               <div
                 key={vendor.id}
@@ -170,7 +170,7 @@ export default async function AdminVendorsPage() {
 
                   <div className="rounded-2xl border border-black/10 bg-[#f7f5f2] p-4">
                     <div className="text-xs font-semibold uppercase tracking-[0.14em] text-neutral-500">
-                      Vendor Payouts
+                      Pending + transferred or paid
                     </div>
 
                     <div className="mt-2 text-2xl font-semibold text-black">
