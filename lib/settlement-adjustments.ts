@@ -162,7 +162,11 @@ export async function reconcileRefund(stripe: Stripe, refundId: string) {
       : refund.status === "failed" || refund.status === "canceled" ? "FAILED" : "SUBMITTED";
     await tx.orderRefund.update({
       where: { id: staged.id },
-      data: { stripeRefundId: refund.id, status },
+      data: {
+        stripeRefundId: refund.id, status,
+        // Release the claim atomically so a late worker cannot schedule a retry.
+        ...(status === "SUCCEEDED" ? { leaseUntil: null, nextAttemptAt: null, failureCode: null } : {}),
+      },
     });
     if (status === "SUCCEEDED") {
       for (const [kind, amountCents] of [

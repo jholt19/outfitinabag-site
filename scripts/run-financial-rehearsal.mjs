@@ -13,6 +13,31 @@ const collect = async (entries) => {
   return rows;
 };
 
+// Only these fixed diagnostics may reach stderr. Never print SDK or database errors.
+class ReceiptMismatch extends Error {}
+class UnconfirmedAction extends Error {}
+
+export function verifySandboxRefund(receipt, refund, payment, charge, amount) {
+  // Stripe can omit livemode on refunds. Require independent test-mode evidence
+  // on both source objects even when the receipt itself declares test mode.
+  if (!refund?.firstAttemptAt || !refund.id || !receipt?.id ||
+      payment?.livemode !== false || charge?.livemode !== false ||
+      !payment.id || !charge.id || id(charge.payment_intent) !== payment.id ||
+      (Object.hasOwn(receipt, "livemode") && receipt.livemode !== false) ||
+      receipt.metadata?.marketplaceRefundId !== refund.id ||
+      receipt.status !== "succeeded" || receipt.currency !== "usd" || receipt.amount !== amount ||
+      id(receipt.payment_intent) !== payment.id || id(receipt.charge) !== charge.id) {
+    throw new ReceiptMismatch("Sandbox refund receipt did not match the approved payment.");
+  }
+}
+
+export function stopMessage(error) {
+  const reason = error instanceof ReceiptMismatch ? "Sandbox refund receipt mismatch." :
+    error instanceof UnconfirmedAction ? "Post-action verification failed. The provider may have succeeded." :
+    "Check the requested step and scope.";
+  return `Rehearsal stopped. ${reason} Do not retry before read-only reconciliation.`;
+}
+
 export async function inspect(prisma, stripe, numbers, recordedPolicy) {
   const states = {};
   const reference = await prisma.order.findUnique({ where: { orderNumber: 1001 }, include: { transfers: true, refunds: true } });
@@ -99,13 +124,10 @@ export async function inspect(prisma, stripe, numbers, recordedPolicy) {
     const reversals = providerTransfer ? await collect(stripe.transfers.listReversals(providerTransfer.id, { limit: 100 })) : [];
     const reversal = refund?.reversals[0];
     const providerReversal = reversals[0];
+    if (providerRefund) verifySandboxRefund(providerRefund, refund, payment, charge, partial.amount);
     check((refund?.reversals.length ?? 0) <= (label === "B" ? 1 : 0) &&
       reversals.length <= (label === "B" ? 1 : 0) &&
       (!reversal || (reversal.amountCents === 2400 && reversal.transferId === payable.id)) &&
-      (!providerRefund || (refund && providerRefund.metadata?.marketplaceRefundId === refund.id &&
-        refund.firstAttemptAt && providerRefund.livemode === false && providerRefund.status === "succeeded" &&
-        providerRefund.currency === "usd" && providerRefund.amount === partial.amount &&
-        id(providerRefund.payment_intent) === payment.id && id(providerRefund.charge) === charge.id)) &&
       (!providerTransfer || (providerTransfer.metadata?.marketplacePayableId === payable.id &&
         payable.firstSentAt && providerTransfer.livemode === false && providerTransfer.currency === "usd" &&
         providerTransfer.amount === payable.amountCents && providerTransfer.transfer_group === group &&
@@ -192,7 +214,12 @@ export async function advance({ read, workers, stripe, name, execute }) {
   const guarded = guardedStripe(stripe, receipt ? {} : { kind: action.kind, args: request });
   if (receipt) await workers.reconcile(action.kind, guarded, state, receipt);
   else await workers.execute(action.kind, guarded, row.id);
-  check(confirmed(action, await read()), "Action is not reconciled. Stop before any later step.");
+  try {
+    if (!confirmed(action, await read())) throw new UnconfirmedAction();
+  } catch (error) {
+    if (error instanceof ReceiptMismatch) throw error;
+    throw new UnconfirmedAction();
+  }
   return "reconciled";
 }
 
@@ -304,9 +331,9 @@ async function transferAtBoundary(prisma, processTransfer, client, rowId, state)
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  main().catch(() => {
+  main().catch((error) => {
     // Provider or database errors may embed identifiers, connection URLs, or secrets.
-    console.error("Rehearsal stopped. Check the requested step, scope, and read-only reconciliation before resuming.");
+    console.error(stopMessage(error));
     process.exitCode = 1;
   });
 }

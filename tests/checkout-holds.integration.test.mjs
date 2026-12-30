@@ -239,12 +239,14 @@ test("one idempotent discounted multi-vendor checkout consumes holds and sends o
   const charge = { id: `ch_${hold.id}`, paid: true, captured: true, currency: "usd",
     amount_captured: 10100, amount_refunded: 0, payment_intent: session.payment_intent.id };
   let stripeRefund;
+  let refundWrites = 0;
   const refundStripe = {
     paymentIntents: { retrieve: async () => ({ id: session.payment_intent.id, status: "succeeded",
       transfer_group: `hold_${hold.id}`, metadata: { holdId: hold.id }, latest_charge: charge }) },
     charges: { retrieve: async () => charge },
     refunds: {
       create: async ({ amount, metadata }) => {
+        refundWrites++;
         charge.amount_refunded = amount;
         stripeRefund = { id: `re_${refund.id}`, status: "succeeded", currency: "usd", metadata, amount,
           charge: charge.id, payment_intent: charge.payment_intent };
@@ -254,7 +256,14 @@ test("one idempotent discounted multi-vendor checkout consumes holds and sends o
     },
   };
   assert.equal(await executeRefund(refundStripe, refund.id), "observed");
-  assert.equal(await executeRefund(refundStripe, refund.id), "unchanged");
+  const settled = await prisma.orderRefund.findUniqueOrThrow({ where: { id: refund.id } });
+  assert.equal(settled.status, "SUCCEEDED");
+  assert.equal(settled.stripeRefundId, stripeRefund.id);
+  assert.equal(settled.leaseUntil, null);
+  assert.equal(settled.nextAttemptAt, null);
+  assert.equal(settled.failureCode, null);
+  assert.equal(await executeRefund(refundStripe, refund.id, new Date(Date.now() + 660_000)), "unchanged");
+  assert.equal(refundWrites, 1);
   await sendDueNotices();
   await sendDueNotices();
   for (const { shipment } of shipments) {

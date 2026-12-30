@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { actions, accounts, checkTarget } from "../scripts/financial-rehearsal-plan.mjs";
-import { advance } from "../scripts/run-financial-rehearsal.mjs";
+import { advance, verifySandboxRefund, stopMessage } from "../scripts/run-financial-rehearsal.mjs";
 
 test("target guard pins the exact direct and pooled hosts, database, and TLS options", () => {
   const direct = "postgresql://synthetic:fixture@ep-round-morning-av2tlbca.c-11.us-east-1.aws.neon.tech/neondb?sslmode=require";
@@ -118,4 +118,46 @@ test("shared UTC policy exception binds Order A to the historical consumed hold 
   assert.equal(matchesHistoricalOrderA("A", order, hold, { ...event, liveMode: true }), false);
   assert.equal(matchesHistoricalOrderA("A", order, hold, { ...event, orderId: "wrong-order" }), false);
   assert.equal(matchesHistoricalOrderA("A", { ...order, riskPolicy: { ...riskPolicy, settlementDays: 16 } }, hold, event), false);
+});
+
+test("refund mode can be absent only with matching sandbox sources and approved receipt", () => {
+  const payment = { id: "pi_a", livemode: false };
+  const charge = { id: "ch_a", payment_intent: payment.id, livemode: false };
+  const refund = { id: "local", firstAttemptAt: new Date() };
+  const receipt = { id: "re_a", metadata: { marketplaceRefundId: refund.id }, amount: 4500,
+    status: "succeeded", currency: "usd", payment_intent: payment.id, charge: charge.id };
+  const verify = (patch, p = payment, c = charge) =>
+    verifySandboxRefund({ ...receipt, ...patch }, refund, p, c, 4500);
+  verify({});
+  verify({ livemode: false });
+  for (const patch of [{ livemode: true }, { livemode: null }, { livemode: "false" },
+    { payment_intent: "other" }, { charge: "other" }, { metadata: {} }, { amount: 1 },
+    { status: "pending" }, { currency: "eur" }, { id: "" }]) {
+    assert.throws(() => verify(patch), /Sandbox refund receipt/);
+  }
+  for (const livemode of [true, undefined]) {
+    assert.throws(() => verify({}, { ...payment, livemode }));
+    assert.throws(() => verify({}, payment, { ...charge, livemode }));
+  }
+  assert.throws(() => verify({}, payment, { ...charge, payment_intent: "other" }));
+  assert.doesNotMatch(stopMessage(new Error("secret fixture")), /secret fixture/);
+});
+
+test("failed post-write verification reports uncertainty without leaking provider details", async () => {
+  const f = fixture();
+  let reads = 0;
+  let writes = 0;
+  await assert.rejects(advance({
+    name: "a-refund", execute: true, stripe: {},
+    workers: { execute: async () => { writes++; } },
+    read: async () => {
+      if (++reads === 1) return f.state;
+      throw new Error("secret fixture");
+    },
+  }), (error) => {
+    assert.match(stopMessage(error), /Post-action verification failed/);
+    assert.doesNotMatch(stopMessage(error), /secret fixture/);
+    return true;
+  });
+  assert.equal(writes, 1);
 });
