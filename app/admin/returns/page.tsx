@@ -66,7 +66,7 @@ export default async function AdminReturns({ searchParams }: { searchParams: Pro
   const now = new Date();
   const [rows, shipments, recovery, ledger, notes] = await Promise.all([
     prisma.returnRequest.findMany({ orderBy: { requestedAt: "desc" }, take: 100, select: {
-      id: true, orderId: true, status: true, reason: true, shipBy: true, evidenceType: true, inspection: true,
+      id: true, requestedAt: true, order: { select: { orderNumber: true } }, orderId: true, status: true, reason: true, shipBy: true, evidenceType: true, inspection: true,
       instructions: true, decisionReason: true, returnTracking: true,
       lines: { select: { orderItemId: true, quantity: true, shipmentLine: { select: { orderItem: { select: { title: true } } } } } },
       refunds: { select: { status: true, failureCode: true } },
@@ -116,7 +116,8 @@ export default async function AdminReturns({ searchParams }: { searchParams: Pro
     </section>
     <section className="space-y-4"><h2 className="text-xl font-semibold">Return cases</h2>
       {rows.map((row) => <article key={row.id} className="space-y-3 rounded-xl border p-4">
-        <Link href={`/admin/orders/${row.orderId}`} className="underline">Order details</Link>
+        <Link href={`/admin/orders/${row.orderId}`} className="underline">Order #{row.order.orderNumber} details</Link>
+        <p className="break-all text-sm">Request <code>{row.id}</code> · <time dateTime={row.requestedAt.toISOString()}>{row.requestedAt.toISOString()}</time></p>
         <p>{row.status} · {row.reason} · {row.lines.map((line) => `${line.quantity} × ${line.shipmentLine.orderItem.title}`).join(", ")}</p>
         {row.shipBy && <p>Ship before {row.shipBy.toISOString()}</p>}
         {row.instructions && <p>Instructions: {row.instructions}</p>}
@@ -128,7 +129,7 @@ export default async function AdminReturns({ searchParams }: { searchParams: Pro
         {(["REQUESTED", "ESCALATED", "INSPECTED"].includes(row.status) ||
           (row.status === "APPROVED" && row.shipBy && row.shipBy <= now)) && <form action={manageReturn} className="grid gap-2">
           <input type="hidden" name="id" value={row.id} />
-          <label>Decision <select name="operation">{row.status === "REQUESTED" ? <>
+          <label>Decision <select name="operation" required defaultValue=""><option value="" disabled>Choose a decision</option>{row.status === "REQUESTED" ? <>
             <option value="APPROVE">Approve with return instructions</option><option value="DENY">Deny with reason</option>
           </> : <>
             {row.status === "ESCALATED" && <option value="RESOLVE">Resolve escalation</option>}

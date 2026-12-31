@@ -4,6 +4,7 @@ import { marketDayStart, canRequestReturn, recordedPolicy } from "@/lib/financia
 
 export async function requestShipmentReturn(input: {
   userId: string; shipmentId: string; orderItemId: string; quantity: number; reason: string;
+  priorCount?: number; confirmAdditional?: boolean;
   now?: Date; evidence?: { bytes: Buffer; type: string };
 }) {
   if (!Number.isSafeInteger(input.quantity) || input.quantity < 1) throw new Error("Invalid quantity.");
@@ -23,12 +24,19 @@ export async function requestShipmentReturn(input: {
         !canRequestReturn(line.shipment.deliveredAt, now, terms.returnDays, terms.marketTimeZone)) {
       throw new Error("Return requires manual policy or eligibility review.");
     }
+    // The order lock serializes competing submissions, including two tabs.
+    // Count closed requests too, so rejecting one cannot revive an old form.
+    const seen = await tx.returnLine.count({
+      where: { shipmentId: input.shipmentId, orderItemId: input.orderItemId },
+    });
+    if (seen !== (input.priorCount ?? 0)) throw new Error("Return history changed.");
     const prior = await tx.returnLine.aggregate({
       where: { shipmentId: input.shipmentId, orderItemId: input.orderItemId,
         request: { status: { notIn: ["CANCELLED", "REJECTED"] } } },
       _sum: { quantity: true },
     });
     if ((prior._sum.quantity ?? 0) + input.quantity > line.quantity) throw new Error("Quantity already requested.");
+    if (prior._sum.quantity && !input.confirmAdditional) throw new Error("Confirm additional return.");
     const request = await tx.returnRequest.create({
       data: { orderId: line.shipment.orderId, requestedAt: now, reason: input.reason,
         evidence: input.evidence?.bytes, evidenceType: input.evidence?.type,

@@ -299,6 +299,31 @@ test("new terms require carrier verification, hold open returns, and honor the g
   assert.equal(sends.length, 1);
 });
 
+test("two-unit return rejects stale submissions and requires explicit additional intent", options, async () => {
+  const { requestShipmentReturn } = await import("../lib/return-foundation.ts");
+  const { order } = await fixture([4000]);
+  const item = order.items[0];
+  await prisma.orderItem.update({ where: { id: item.id }, data: { quantity: 2 } });
+  const buyer = crypto.randomUUID();
+  await prisma.order.update({ where: { id: order.id }, data: {
+    clerkUserId: buyer,
+    riskPolicy: { version: 1, returnDays: 14, returnShipDays: 7, settlementDays: 15, reserveBps: 1000, reserveDays: 90, reserveEnabled: false },
+  } });
+  const deliveredAt = new Date("2026-12-01T18:00:00Z");
+  const shipment = await prisma.shipment.create({ data: {
+    orderId: order.id, vendorId: item.vendorId, status: "DELIVERED", deliveredAt, carrierVerifiedAt: deliveredAt,
+    lines: { create: { orderItemId: item.id, quantity: 2 } },
+  } });
+  const input = { userId: buyer, shipmentId: shipment.id, orderItemId: item.id, quantity: 1, reason: "SIZING",
+    now: new Date("2026-12-15T23:59:59.999Z") };
+  const attempts = await Promise.allSettled([requestShipmentReturn(input), requestShipmentReturn(input)]);
+  assert.equal(attempts.filter(r => r.status === "fulfilled").length, 1);
+  await assert.rejects(requestShipmentReturn(input), /history changed/);
+  await assert.rejects(requestShipmentReturn({ ...input, priorCount: 1 }), /Confirm additional/);
+  await requestShipmentReturn({ ...input, priorCount: 1, confirmAdditional: true });
+  assert.equal(await prisma.returnLine.count({ where: { shipmentId: shipment.id } }), 2);
+});
+
 test("last-day shipment return reserves the quantity and approval gives seven calendar days", options, async () => {
   const { requestShipmentReturn, approveShipmentReturn } = await import("../lib/return-foundation.ts");
   const { order } = await fixture([4000]);

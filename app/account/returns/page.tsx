@@ -32,6 +32,7 @@ async function requestReturn(form: FormData) {
     }
     saved = await requestShipmentReturn({
       userId, shipmentId: String(form.get("shipmentId")), orderItemId: String(form.get("orderItemId")),
+      priorCount: Number(form.get("priorCount") ?? -1), confirmAdditional: form.get("additional") === "yes",
       quantity: Number(form.get("quantity")), reason: String(form.get("reason")), evidence,
     });
   } catch {
@@ -96,6 +97,10 @@ export default async function ReturnsPage({ searchParams }: { searchParams: Prom
               {line.returnLines.filter(({ request }) => request.status === "REQUESTED").map(({ request, quantity }) =>
                 <p key={request.id} className="font-medium text-emerald-800">Return requested for {quantity} of {line.quantity} · Awaiting review</p>)}
               {eligible && remaining > 0 && <form action={requestReturn} className="grid max-w-lg gap-3">
+                <input type="hidden" name="priorCount" value={line.returnLines.length} />
+                {remaining < line.quantity && <label>
+                  <input type="checkbox" name="additional" value="yes" required /> I want to return additional units of this item.
+                </label>}
                 <input type="hidden" name="shipmentId" value={shipment.id} /><input type="hidden" name="orderItemId" value={line.orderItemId} />
                 <label>Quantity <input type="number" name="quantity" min="1" max={remaining} defaultValue={1} required /></label>
                 <label>Reason <select name="reason" required defaultValue="">
