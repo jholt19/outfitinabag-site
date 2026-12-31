@@ -1,3 +1,4 @@
+import { showReturnInstructions } from "@/lib/buyer-payments";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
@@ -105,12 +106,12 @@ export default async function ReturnsPage({ searchParams }: { searchParams: Prom
       {requests.map((row) => <article className="space-y-2 rounded-2xl border p-5" key={row.id}>
         <h3 className="font-semibold">{row.lines.map((line) => line.shipmentLine.orderItem.title).join(", ")}</h3>
         <p>{row.status.replaceAll("_", " ").toLowerCase()} · {row.reason?.toLowerCase()}</p>
-        {row.instructions && <p className="whitespace-pre-wrap">{row.instructions}</p>}
+        {showReturnInstructions(row) && row.instructions && <p className="whitespace-pre-wrap">{row.instructions}</p>}
         {row.decisionReason && <p>{row.decisionReason}</p>}
-        {row.shipBy && <p>Ship before {row.shipBy.toISOString()} (UTC)</p>}
+        {showReturnInstructions(row) && row.shipBy && <p>Ship before {row.shipBy.toISOString()} (UTC)</p>}
         {row.returnTracking && <p>Return tracking: {row.returnTracking}</p>}
         {row.refunds.map((refund, i) => <p key={i}>Refund: {refund.status.toLowerCase()} · {new Intl.NumberFormat("en-US", { style: "currency", currency: refund.currency.toUpperCase() }).format((refund.merchandiseCents + refund.shippingCents + refund.taxCents) / 100)}</p>)}
-        {row.status === "APPROVED" && row.shipBy && row.shipBy > now && <form action={saveTracking} className="flex flex-wrap gap-2">
+        {showReturnInstructions(row) && row.shipBy && row.shipBy > now && <form action={saveTracking} className="flex flex-wrap gap-2">
           <input type="hidden" name="id" value={row.id} />
           <label>Return tracking <input className="rounded border px-2" name="tracking" required /></label>
           <button className="rounded-full border px-3">Save tracking</button>

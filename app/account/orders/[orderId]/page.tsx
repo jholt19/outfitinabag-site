@@ -1,3 +1,5 @@
+import BuyerPayment from "@/app/BuyerPayment";
+import { buyerPayment, buyerRefunds } from "@/lib/buyer-payments";
 import Link from "next/link";
 import Image from "next/image";
 import { notFound } from "next/navigation";
@@ -8,11 +10,6 @@ import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
-
-function fmtCents(cents: number | null | undefined) {
-  if (cents === null || cents === undefined) return "—";
-  return `$${(cents / 100).toFixed(2)}`;
-}
 
 function trackingUrl(carrier?: string | null, trackingNumber?: string | null) {
   if (!trackingNumber) return null;
@@ -87,6 +84,7 @@ export default async function OrderTrackingPage({
   const order = await prisma.order.findFirst({
     where: ownedOrder(userId, orderId),
     include: {
+      refunds: buyerRefunds,
       items: {
         include: {
           vendor: true,
@@ -133,8 +131,8 @@ export default async function OrderTrackingPage({
             </p>
           </div>
 
-          <div className="rounded-full border border-black/10 bg-white px-5 py-3 text-sm font-semibold text-black">
-            {fmtCents(order.amountTotal)}
+          <div className="rounded-2xl border border-black/10 bg-white px-5 py-3 text-sm font-semibold text-black">
+            <BuyerPayment order={order} />
           </div>
         </div>
       </section>
@@ -146,7 +144,7 @@ export default async function OrderTrackingPage({
           </div>
 
           <div className="mt-2 text-2xl font-semibold text-black">
-            {order.status || "PROCESSING"}
+            {buyerPayment(order).status}
           </div>
         </div>
 

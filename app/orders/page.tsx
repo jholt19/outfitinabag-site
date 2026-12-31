@@ -1,3 +1,5 @@
+import BuyerPayment from "@/app/BuyerPayment";
+import { buyerPayment, buyerRefunds } from "@/lib/buyer-payments";
 import { shipmentLines, itemProgress } from "@/lib/customer-shipments";
 import Link from "next/link";
 import { ownedOrder } from "@/lib/authorization";
@@ -56,6 +58,7 @@ export default async function CustomerOrdersPage() {
     where: ownedOrder(userId),
     orderBy: { createdAt: "desc" },
     include: {
+      refunds: buyerRefunds,
       items: {
         include: {
           shipmentLines,
@@ -117,17 +120,17 @@ export default async function CustomerOrdersPage() {
                   </div>
 
                   <div className="mt-1 text-sm text-neutral-600">
-                    Payment Status: {order.status ?? "unknown"}
+                    Payment Status: {buyerPayment(order).status}
                   </div>
                 </div>
 
                 <div className="text-right">
                   <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-neutral-500">
-                    Total
+                    Payment summary
                   </div>
 
                   <div className="mt-2 text-3xl font-semibold tracking-[-0.04em] text-black">
-                    {fmtCents(order.amountTotal)}
+                    <BuyerPayment order={order} />
                   </div>
                 </div>
               </div>

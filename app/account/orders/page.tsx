@@ -1,18 +1,11 @@
+import BuyerPayment from "@/app/BuyerPayment";
+import { buyerPayment, buyerRefunds } from "@/lib/buyer-payments";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
-
-function fmtCents(cents: number | null | undefined) {
-  if (cents === null || cents === undefined) return "—";
-  return `$${(cents / 100).toFixed(2)}`;
-}
-
-function statusLabel(status: string | null | undefined) {
-  return status || "PROCESSING";
-}
 
 export default async function AccountOrdersPage() {
   const { userId } = await auth();
@@ -45,6 +38,7 @@ export default async function AccountOrdersPage() {
       clerkUserId: userId,
     },
     include: {
+      refunds: buyerRefunds,
       items: true,
     },
     orderBy: {
@@ -109,7 +103,7 @@ export default async function AccountOrdersPage() {
                 </div>
 
                 <div className="rounded-full border border-black/10 bg-[#f7f5f2] px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-black">
-                  {statusLabel(order.status)}
+                  {buyerPayment(order).status}
                 </div>
               </div>
 
@@ -126,11 +120,11 @@ export default async function AccountOrdersPage() {
 
                 <div className="rounded-2xl border border-black/10 bg-[#f7f5f2] p-4">
                   <div className="text-xs font-semibold uppercase tracking-[0.14em] text-neutral-500">
-                    Total
+                    Payment summary
                   </div>
 
                   <div className="mt-2 text-2xl font-semibold text-black">
-                    {fmtCents(order.amountTotal)}
+                    <BuyerPayment order={order} />
                   </div>
                 </div>
 
