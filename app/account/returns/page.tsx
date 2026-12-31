@@ -1,4 +1,4 @@
-import SubmitButton from "./SubmitButton";
+import SubmitButton from "@/app/components/SubmitButton";
 import { showReturnInstructions } from "@/lib/buyer-payments";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
@@ -109,7 +109,7 @@ export default async function ReturnsPage({ searchParams }: { searchParams: Prom
                   <option value="DAMAGED">Damaged</option><option value="DEFECTIVE">Defective</option><option value="INCORRECT">Incorrect item</option>
                 </select></label>
                 <label>Supporting photo (optional, JPEG or PNG, up to 512 KB) <input name="evidence" type="file" accept="image/jpeg,image/png" /></label>
-                <SubmitButton />
+                <SubmitButton className="bg-black px-4 py-2 text-white" pendingLabel="Submitting…">Request return</SubmitButton>
               </form>}
             </div>;
           })}
@@ -130,7 +130,7 @@ export default async function ReturnsPage({ searchParams }: { searchParams: Prom
         {showReturnInstructions(row) && row.shipBy && row.shipBy > now && <form action={saveTracking} className="flex flex-wrap gap-2">
           <input type="hidden" name="id" value={row.id} />
           <label>Return tracking <input className="rounded border px-2" name="tracking" required /></label>
-          <SubmitButton tracking />
+          <SubmitButton>Save tracking</SubmitButton>
         </form>}
       </article>)}
     </section>

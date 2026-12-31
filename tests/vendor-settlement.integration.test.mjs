@@ -162,7 +162,13 @@ test("destination charges, disconnected vendors, and orders without delivery do 
   assert.equal(settlementPolicy(), null);
 });
 
-test("refunds reserve quantities, stage one reversal, and disputes hold settlement", options, async () => {
+test("refunds reserve quantities, stage one reversal, and disputes hold settlement", options, () => checkReversal(false));
+test("lost reversal response reconciles without another provider write", options, () => checkReversal(true));
+
+async function checkReversal(loseResponse) {
+  const { marketplaceTotals } = await import("../lib/marketplace-ledger.ts");
+  const netUSD = async () => (await marketplaceTotals()).find((row) => row.currency === "usd")?.netTransferred ?? 0n;
+  const baseline = await netUSD();
   const { order, stripe, charge, external } = await fixture([4000]);
   const row = order.transfers[0];
   assert.equal(await processVendorTransfer(stripe, row.id, policy), "transferred");
@@ -204,14 +210,32 @@ test("refunds reserve quantities, stage one reversal, and disputes hold settleme
     external[0].amount_reversed += amount;
     const recorded = { id: `trr_${reversal.id}`, currency: "usd", amount, metadata };
     createdReversals.push(recorded);
+    if (loseResponse) throw new Error("Response lost after acceptance");
     return recorded;
   };
   const attempts = await Promise.all([executeReversal(stripe, reversal.id), executeReversal(stripe, reversal.id)]);
-  assert.ok(attempts.includes("observed"));
+  if (loseResponse) {
+    assert.ok(attempts.includes("retry"));
+    const retry = await prisma.transferReversal.findUniqueOrThrow({ where: { id: reversal.id } });
+    assert.equal(retry.failureCode, "RECOVERY_RETRY");
+    assert.ok(retry.nextAttemptAt);
+    assert.equal(await executeReversal(stripe, reversal.id, retry.nextAttemptAt), "observed");
+  } else {
+    assert.ok(attempts.includes("observed"));
+  }
+  const saved = await prisma.transferReversal.findUniqueOrThrow({ where: { id: reversal.id } });
+  assert.equal(saved.status, "SUCCEEDED");
+  assert.equal(saved.nextAttemptAt, null);
+  assert.equal(saved.leaseUntil, null);
+  assert.equal(saved.failureCode, null);
+  assert.equal(await executeReversal(stripe, reversal.id), "unchanged");
   assert.equal(createdReversals.length, 1);
+  assert.equal(await netUSD(), baseline + 2000n);
   assert.equal(await reconcileTransfer(stripe, external[0].id), "partial_reversal");
   assert.equal((await prisma.transferReversal.findUnique({ where: { id: reversal.id } })).status, "SUCCEEDED");
   assert.equal(await reconcileTransfer(stripe, external[0].id), "partial_reversal");
+  assert.equal(await prisma.vendorRecovery.count({ where: { refundId: one.id, status: "RECOVERED" } }), 1);
+  assert.equal(await prisma.returnLedgerEntry.count({ where: { orderId: order.id, kind: "VENDOR_RECOVERED" } }), 1);
   const journal = await prisma.$queryRaw`
     SELECT kind, count(*)::int AS entries, sum("amountCents")::int AS cents
     FROM "MarketplaceJournal" WHERE "orderId" = ${order.id}
@@ -230,7 +254,7 @@ test("refunds reserve quantities, stage one reversal, and disputes hold settleme
   }) };
   await reconcileDispute(stripe, `dp_${order.id}`);
   assert.equal((await prisma.order.findUnique({ where: { id: order.id } })).settlementRisk, "DISPUTE_REVIEW");
-});
+}
 
 test("release waits for full delivery and the configured delay", options, async () => {
   const { order, stripe, sends } = await fixture([4000]);

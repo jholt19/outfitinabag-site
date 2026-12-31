@@ -12,6 +12,7 @@ export async function marketplaceTotals() {
     const cents = (kind: string) => totals.get(kind) ?? BigInt(0);
     return {
       currency, totals,
+      netTransferred: cents("TRANSFER_COMPLETED") - cents("TRANSFER_REVERSED"),
       netRecordedRevenue: cents("PLATFORM_COMMISSION") - cents("COMMISSION_REFUNDED") - cents("PROCESSING_FEE"),
     };
   });

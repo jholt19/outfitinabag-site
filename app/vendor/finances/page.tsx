@@ -29,7 +29,10 @@ export default async function VendorFinances() {
       {transfers.map((row) => <article key={row.id} className="space-y-2 rounded-xl border p-4">
         <p>Order {row.order.orderNumber} · {row.status} · {centsLabel(BigInt(row.transferAmountCents ?? row.amountCents), row.currency)}</p>
         <p>Eligible after: {row.eligibleAt?.toISOString() ?? "Awaiting eligibility"}</p>
-        {row.reversedCents > 0 && <p>Reversed: {centsLabel(BigInt(row.reversedCents), row.currency)}</p>}
+        {row.reversedCents > 0 && <>
+          <p>Reversed: {centsLabel(BigInt(row.reversedCents), row.currency)}</p>
+          <p>Net transferred: <strong>{centsLabel(BigInt((row.transferAmountCents ?? row.amountCents) - row.reversedCents), row.currency)}</strong></p>
+        </>}
         {(row.order.settlementRisk || row.lastErrorCode || row.order.disputes.length > 0) && <p>This order has a settlement exception or dispute. Contact support for details.</p>}
       </article>)}
     </section>

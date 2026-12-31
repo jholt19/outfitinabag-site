@@ -1,3 +1,4 @@
+import SubmitButton from "@/app/components/SubmitButton";
 import Link from "next/link";
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
@@ -103,7 +104,7 @@ export default async function AdminReturns({ searchParams }: { searchParams: Pro
       <h2 className="w-full font-semibold">Release a resolved manual hold</h2>
       <label>Order ID <input name="order" required /></label>
       <label>Reason <input name="reason" required /></label>
-      <button className="rounded-full border px-3">Release hold</button>
+      <SubmitButton>Release hold</SubmitButton>
     </form>
     <section className="space-y-3"><h2 className="text-xl font-semibold">Delivery verification exceptions</h2>
       {shipments.map((shipment) => <form key={shipment.id} action={deliveryException} className="grid gap-2 rounded-xl border p-4">
@@ -111,7 +112,7 @@ export default async function AdminReturns({ searchParams }: { searchParams: Pro
         <input type="hidden" name="shipment" value={shipment.id} />
         <label>Verified delivery time with offset <input required name="deliveredAt" placeholder="2026-12-11T18:30:00Z" /></label>
         <label>Carrier evidence and reason <input required name="evidence" /></label>
-        <button className="w-fit rounded-full border px-3">Record verified exception</button>
+        <SubmitButton>Record verified exception</SubmitButton>
       </form>)}
     </section>
     <section className="space-y-4"><h2 className="text-xl font-semibold">Return cases</h2>
@@ -136,7 +137,7 @@ export default async function AdminReturns({ searchParams }: { searchParams: Pro
             <option value="CLOSE">Close with documented decision</option>
           </>}</select></label>
           <textarea name="detail" required aria-label="Decision or instructions" className="rounded border p-2" />
-          <button className="w-fit rounded-full border px-3">Save decision</button>
+          <SubmitButton>Save decision</SubmitButton>
         </form>}
         {row.status === "INSPECTED" && row.lines.length === 1 && (
           <RefundStagingForm returnId={row.id} itemId={row.lines[0].orderItemId} quantity={row.lines[0].quantity}

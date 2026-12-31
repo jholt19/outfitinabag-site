@@ -1,3 +1,4 @@
+import SubmitButton from "@/app/components/SubmitButton";
 import { requirePreviewDatabase } from "@/lib/preview-isolation";
 import { checkPreviewFees, feePlan, recordPreviewFees } from "@/lib/preview-fees";
 import Link from "next/link";
@@ -22,7 +23,7 @@ const labels: Record<string, string> = {
   PLATFORM_COMMISSION: "Platform commissions before refunds", VENDOR_EARNED: "Vendor earnings before refunds",
   SHIPPING_COLLECTED: "Shipping collected", TAX_COLLECTED: "Tax collected",
   PROCESSING_FEE: "Observed processing fees", TRANSFER_PENDING: "Pending vendor transfers",
-  TRANSFER_COMPLETED: "Completed Stripe transfers", TRANSFER_REVERSED: "Transfer reversals",
+  TRANSFER_COMPLETED: "Stripe transfers before reversals", TRANSFER_REVERSED: "Transfer reversals",
   CUSTOMER_REFUND: "Customer refunds", COMMISSION_REFUNDED: "Commission refunded",
   VENDOR_ENTITLEMENT_REFUNDED: "Vendor merchandise refunded", SHIPPING_REFUNDED: "Shipping refunded",
   TAX_REFUNDED: "Tax refunded", DISPUTE_OPEN: "Open dispute exposure",
@@ -72,9 +73,9 @@ async function FeeCheck() {
       <li key={number}>Order #{number} · {state}{fee !== null && <> · {centsLabel(BigInt(fee), "usd")}</>}</li>
     )}</ul>
     {plan && plan.length > 0 && <form action={saveFees}>
-      <button className="rounded-full bg-black px-4 py-2 text-white" type="submit">
+      <SubmitButton className="bg-black px-4 py-2 text-white" pendingLabel="Recording fees…">
         Record verified fees · {centsLabel(BigInt(plan.reduce((sum, item) => sum + item.fee, 0)), "usd")}
-      </button>
+      </SubmitButton>
     </form>}
     {!plan && <p>Saving disabled. Review the order and fee details.</p>}
   </>;
@@ -103,13 +104,14 @@ export default async function ReconciliationPage({ searchParams }: {
       <p className="text-sm">Checking is read-only. Saving updates missing Preview fee records only. No funds move.</p>
     </section>}
     {!totals.length && <p>No financial activity has been recorded.</p>}
-    {totals.map(({ currency, totals: amounts, netRecordedRevenue }) => <section key={currency} className="space-y-3 rounded-2xl border p-5">
+    {totals.map(({ currency, totals: amounts, netTransferred, netRecordedRevenue }) => <section key={currency} className="space-y-3 rounded-2xl border p-5">
       <h2 className="text-xl font-semibold">{currency.toUpperCase()}</h2>
       <dl className="grid gap-3 sm:grid-cols-2">
         {Object.entries(labels).map(([kind, label]) => <div key={kind}>
           <dt>{label}</dt><dd className="font-semibold">{centsLabel(amounts.get(kind) ?? BigInt(0), currency)}</dd>
         </div>)}
       </dl>
+      <p>Net Stripe transfers after reversals · <strong>{centsLabel(netTransferred, currency)}</strong></p>
       <p>Commission after refunds, before fees · <strong>{centsLabel(
         netRecordedRevenue + (amounts.get("PROCESSING_FEE") ?? BigInt(0)), currency)}</strong></p>
       <p>Commission after recorded fees · <strong>{centsLabel(netRecordedRevenue, currency)}</strong></p>
@@ -136,7 +138,7 @@ export default async function ReconciliationPage({ searchParams }: {
             <option key={row.id} value={row.id}>{row.id} · {centsLabel(BigInt(row.amountCents), row.currency)} · {row.eligibleAt?.toISOString() ?? "Awaiting eligibility"}</option>)}
         </select></label>
         <label>Proposed cents <input name="cents" type="number" min="1" max={balance.amountCents} required /></label>
-        <button className="w-fit rounded-full border px-3 py-1">Record proposal</button>
+        <SubmitButton className="border px-3 py-1">Record proposal</SubmitButton>
       </form>)}
       {plans.map((plan) => <p key={plan.id}>{plan.state} · {centsLabel(BigInt(plan.amountCents), plan.currency)} · {plan.id}</p>)}
     </section>

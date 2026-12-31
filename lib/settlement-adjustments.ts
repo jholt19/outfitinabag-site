@@ -270,7 +270,8 @@ export async function reconcileTransfer(stripe: Stripe, stripeTransferId: string
         OR: [{ stripeReversalId: null }, { stripeReversalId: reversal.id }],
         status: { in: ["REVIEW", "SUBMITTED", "RECOVERY_REVIEW"] },
       },
-      data: { status: "SUCCEEDED", stripeReversalId: reversal.id },
+      data: { status: "SUCCEEDED", stripeReversalId: reversal.id,
+        leaseUntil: null, nextAttemptAt: null, failureCode: null },
     });
     if (changed.count) {
       const row = await tx.transferReversal.findUniqueOrThrow({ where: { id: reversalId }, include: { transfer: true } });

@@ -1,3 +1,4 @@
+import SubmitButton from "@/app/components/SubmitButton";
 import { ownedVendor } from "@/lib/authorization";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
@@ -55,7 +56,7 @@ export default async function VendorReturns() {
             <label>Quantity <input name="quantity" type="number" min="1" max={available} defaultValue={available} required /></label>
             <label>Carrier <input name="carrier" className="rounded border px-2" required /></label>
             <label>Tracking <input name="tracking" className="rounded border px-2" required /></label>
-            <button className="rounded-full border px-3">Record shipment</button>
+            <SubmitButton>Record shipment</SubmitButton>
           </form>}
         </article>;
       })}
@@ -75,7 +76,7 @@ export default async function VendorReturns() {
             {["RECEIVED", "INSPECTED"].includes(row.status) && <option value="ESCALATE">Escalate to support</option>}
           </select>
           <textarea name="detail" aria-label="Update notes" required className="rounded border p-2" />
-          <button className="w-fit rounded-full border px-3">Save update</button>
+          <SubmitButton>Save update</SubmitButton>
         </form>}
       </article>)}
     </section>
