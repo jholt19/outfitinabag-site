@@ -1,3 +1,4 @@
+import { shipmentLines, itemProgress } from "@/lib/customer-shipments";
 import { payoutEntries, groupBalances, emptyBalance } from "@/lib/payout-balances";
 import { ownedVendor } from "@/lib/authorization";
 import Link from "next/link";
@@ -105,7 +106,7 @@ export default async function VendorOrdersPage() {
       unitPrice: true,
       vendorPayoutCents: true,
       payoutStatus: true,
-      fulfillmentStatus: true,
+      fulfillmentStatus: true, orderId: true, vendorId: true, shipmentLines,
       trackingNumber: true,
       trackingCarrier: true,
       paidAt: true,
@@ -273,7 +274,7 @@ export default async function VendorOrdersPage() {
                         </div>
 
                         <div className="mt-4">
-                          {fulfillmentBadge(item.fulfillmentStatus)}
+                          {fulfillmentBadge(itemProgress(item).status)}
                         </div>
 
                         {item.trackingNumber ? (
@@ -297,7 +298,9 @@ export default async function VendorOrdersPage() {
                             : "PENDING ⏳"}
                         </div>
 
-                        <form
+                        {item.shipmentLines.length ? (
+                          <Link className="mt-4 block underline" href="/vendor/returns">View shipments and returns</Link>
+                        ) : <form
                           action="/api/vendor/orders/update"
                           method="POST"
                           className="mt-4 grid gap-2 text-left"
@@ -352,7 +355,7 @@ export default async function VendorOrdersPage() {
                           >
                             Update Fulfillment
                           </button>
-                        </form>
+                        </form>}
                       </div>
                     </div>
                   </div>

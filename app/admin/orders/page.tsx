@@ -1,3 +1,4 @@
+import { shipmentLines, orderProgress } from "@/lib/customer-shipments";
 import Link from "next/link";
 
 import { prisma } from "@/lib/prisma";
@@ -58,6 +59,7 @@ export default async function AdminOrdersPage({ searchParams }: {
     include: {
       items: {
         include: {
+          shipmentLines,
           vendor: true,
           bundle: true,
         },
@@ -178,6 +180,7 @@ export default async function AdminOrdersPage({ searchParams }: {
         ) : (
           orders.map((order) => {
             const firstItem = order.items[0];
+            const fulfillment = orderProgress(order.items).status;
 
             return (
               <div
@@ -237,11 +240,11 @@ export default async function AdminOrdersPage({ searchParams }: {
 
                     <div
                       className={`rounded-full border px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] ${fulfillmentColor(
-                        firstItem?.fulfillmentStatus
+                        fulfillment
                       )}`}
                     >
                       Fulfillment:{" "}
-                      {firstItem?.fulfillmentStatus ?? "pending"}
+                      {fulfillment}
                     </div>
                   </div>
                 </div>

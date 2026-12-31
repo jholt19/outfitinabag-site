@@ -1,3 +1,4 @@
+import { shipmentLines, itemProgress } from "@/lib/customer-shipments";
 import Link from "next/link";
 import { ownedOrder } from "@/lib/authorization";
 import { auth } from "@clerk/nextjs/server";
@@ -57,6 +58,7 @@ export default async function CustomerOrdersPage() {
     include: {
       items: {
         include: {
+          shipmentLines,
           bundle: true,
           vendor: true,
         },
@@ -132,7 +134,7 @@ export default async function CustomerOrdersPage() {
 
               <div className="mt-6 grid gap-4 border-t border-black/10 pt-6">
                 {order.items.map((item) => {
-                  const status = item.fulfillmentStatus || "PENDING";
+                  const status = itemProgress(item).status;
 
                   return (
                     <div

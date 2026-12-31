@@ -1,3 +1,4 @@
+import { shipmentLines, vendorProgress } from "@/lib/customer-shipments";
 import { payoutEntries, summarize } from "@/lib/payout-balances";
 import { ownedVendor } from "@/lib/authorization";
 import { checkoutSandbox } from "@/lib/checkout-sandbox";
@@ -97,33 +98,18 @@ export default async function VendorDashboardPage({ searchParams }: PageProps<"/
   });
 
   const items = await prisma.orderItem.findMany({
-    where: { vendorId },
-    include: { order: true, bundle: true },
-    orderBy: { createdAt: "desc" },
-    take: 25,
+    where: { vendorId, order: { status: "paid" } },
+    select: { orderId: true, vendorId: true, quantity: true, title: true, fulfillmentStatus: true, shipmentLines },
   });
 
   const entries = await payoutEntries({ vendorId });
   const { pending: pendingPayouts, paid: paidOut, legacyPaid, legacyPending, review } = summarize(entries);
   const totalRevenue = pendingPayouts + paidOut;
   const orderCount = new Set(entries.map((row) => row.orderId)).size;
-  let shippedCount = 0;
-  let deliveredCount = 0;
-  let processingCount = 0;
-
+  const { totalOrders, shippedCount, deliveredCount, deliveredUnits, processingCount, partialCount } = vendorProgress(items);
   const bundleSales: Record<string, number> = {};
 
   for (const item of items) {
-    if (item.fulfillmentStatus === "SHIPPED") shippedCount++;
-    if (item.fulfillmentStatus === "DELIVERED") deliveredCount++;
-
-    if (
-      item.fulfillmentStatus === "PROCESSING" ||
-      item.fulfillmentStatus === "PENDING"
-    ) {
-      processingCount++;
-    }
-
     bundleSales[item.title] = (bundleSales[item.title] || 0) + item.quantity;
   }
 
@@ -136,7 +122,6 @@ export default async function VendorDashboardPage({ searchParams }: PageProps<"/
 
   const totalUnitsSold = items.reduce((sum, item) => sum + item.quantity, 0);
 
-  const totalOrders = items.length;
 
   const thisMonth = new Date();
   thisMonth.setDate(1);
@@ -335,6 +320,9 @@ export default async function VendorDashboardPage({ searchParams }: PageProps<"/
           <div className="mt-2 text-3xl font-semibold text-emerald-900">
             {deliveredCount}
           </div>
+          <div className="text-sm text-emerald-800">
+            {deliveredUnits} units delivered
+          </div>
         </div>
 
         <div className="rounded-[24px] border border-blue-200 bg-blue-50 p-5">
@@ -343,6 +331,9 @@ export default async function VendorDashboardPage({ searchParams }: PageProps<"/
           </div>
           <div className="mt-2 text-3xl font-semibold text-blue-900">
             {shippedCount}
+          </div>
+          <div className="text-sm text-blue-800">
+            Partial orders · {partialCount}
           </div>
         </div>
 

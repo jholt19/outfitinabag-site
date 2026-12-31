@@ -1,3 +1,4 @@
+import { shipmentLines, itemProgress } from "@/lib/customer-shipments";
 import { byVendor, emptyBalance, payoutEntries } from "@/lib/payout-balances";
 import { shippoRehearsalEnabled, shippoRehearsal } from "@/lib/shippo-delivery";
 import { verifyShippoSandboxShipment } from "../actions/verifyShippoSandboxShipment";
@@ -28,7 +29,7 @@ export default async function AdminOrderDetailPage({
     include: {
       items: {
         orderBy: { createdAt: "asc" },
-        include: { vendor: true, bundle: true },
+        include: { shipmentLines, vendor: true, bundle: true },
       },
     },
   });
@@ -233,6 +234,7 @@ export default async function AdminOrderDetailPage({
                 <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Bundle</th>
                 <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Vendor</th>
                 <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Qty</th>
+                <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Fulfillment</th>
                 <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Unit</th>
                 <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Original vendor share</th>
                 <th style={{ padding: 12, borderBottom: "1px solid #e5e7eb" }}>Payout Status</th>
@@ -252,6 +254,7 @@ export default async function AdminOrderDetailPage({
                   </td>
                   <td style={{ padding: 12 }}>{it.vendor?.name ?? "—"}</td>
                   <td style={{ padding: 12 }}>{it.quantity}</td>
+                  <td style={{ padding: 12 }}>{itemProgress(it).status}</td>
                   <td style={{ padding: 12 }}>{fmtCents(it.unitPrice)}</td>
                   <td style={{ padding: 12 }}>{fmtCents(it.vendorPayoutCents)}</td>
                   <td style={{ padding: 12 }}>
@@ -264,7 +267,7 @@ export default async function AdminOrderDetailPage({
 
               {order.items.length === 0 ? (
                 <tr>
-                  <td colSpan={6} style={{ padding: 16, opacity: 0.7 }}>No items on this order.</td>
+                  <td colSpan={7} style={{ padding: 16, opacity: 0.7 }}>No items on this order.</td>
                 </tr>
               ) : null}
             </tbody>

@@ -1,3 +1,4 @@
+import { shipmentLines, itemProgress } from "@/lib/customer-shipments";
 import Link from "next/link";
 import { auth, currentUser } from "@clerk/nextjs/server";
 
@@ -86,7 +87,7 @@ export default async function AccountPage() {
 
   const orders = await prisma.order.findMany({
     where: { clerkUserId: userId },
-    include: { items: { include: { bundle: { select: { image: true } } } } },
+    include: { items: { include: { shipmentLines, bundle: { select: { image: true } } } } },
     orderBy: { createdAt: "desc" },
     take: 20,
   });
@@ -234,6 +235,7 @@ export default async function AccountPage() {
 
                 <div className="mt-6 grid gap-4">
                   {order.items.map((item) => {
+                    const fulfillment = itemProgress(item).status;
                     const trackUrl = trackingLink(
                       item.trackingCarrier,
                       item.trackingNumber
@@ -277,10 +279,10 @@ export default async function AccountPage() {
 
                               <div
                                 className={`rounded-full border px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] ${statusColor(
-                                  item.fulfillmentStatus
+                                  fulfillment
                                 )}`}
                               >
-                                {item.fulfillmentStatus || "Pending"}
+                                {fulfillment}
                               </div>
                             </div>
 
