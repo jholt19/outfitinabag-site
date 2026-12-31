@@ -106,7 +106,7 @@ export default async function FinancialProtection() {
     <Link href="/admin/payouts/reconciliation" className="underline">Marketplace reconciliation</Link>
     <section className="grid gap-2 rounded-xl border p-4 sm:grid-cols-2">
       <p>Recorded gross merchandise {amount((orders._sum.gmvCents ?? 0) + (orders._sum.discountCents ?? 0))}</p>
-      <p>Platform commissions {amount(orders._sum.platformFeeCents)}</p>
+      <p>Platform commissions before refunds {amount(orders._sum.platformFeeCents)}</p>
       <p>Recorded Stripe fees {amount(orders._sum.stripeFeeCents)} (coverage may be incomplete)</p>
       <p>Scheduled transfers due for checks {amount(due._sum.amountCents)}</p>
       <p>Outstanding refund instructions {amount((refunds._sum.merchandiseCents ?? 0) + (refunds._sum.shippingCents ?? 0) + (refunds._sum.taxCents ?? 0))}</p>

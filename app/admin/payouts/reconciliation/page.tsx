@@ -1,3 +1,5 @@
+import { requirePreviewDatabase } from "@/lib/preview-isolation";
+import { checkPreviewFees } from "@/lib/preview-fees";
 import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/admin";
@@ -17,7 +19,7 @@ async function propose(form: FormData) {
 
 const labels: Record<string, string> = {
   MERCHANDISE_GROSS: "Gross merchandise", MERCHANDISE_DISCOUNT: "Merchandise discounts",
-  PLATFORM_COMMISSION: "Platform commissions", VENDOR_EARNED: "Vendor merchandise earnings",
+  PLATFORM_COMMISSION: "Platform commissions before refunds", VENDOR_EARNED: "Vendor earnings before refunds",
   SHIPPING_COLLECTED: "Shipping collected", TAX_COLLECTED: "Tax collected",
   PROCESSING_FEE: "Observed processing fees", TRANSFER_PENDING: "Pending vendor transfers",
   TRANSFER_COMPLETED: "Completed Stripe transfers", TRANSFER_REVERSED: "Transfer reversals",
@@ -27,8 +29,35 @@ const labels: Record<string, string> = {
   CHARGEBACK_LOST: "Lost chargebacks", VENDOR_RECOVERY_OUTSTANDING: "Outstanding vendor recovery",
 };
 
-export default async function ReconciliationPage() {
+async function FeeCheck() {
+  let results;
+  try {
+    requirePreviewDatabase(process.env);
+    const stripe = checkoutSandbox();
+    if (!stripe) throw new Error("Sandbox unavailable");
+    const rows = await prisma.order.findMany({
+      where: { orderNumber: { in: [1001, 1003] }, status: "paid", settlementType: "PLATFORM",
+        stripeSessionId: { startsWith: "cs_test_" } },
+      select: { orderNumber: true, stripePaymentId: true, checkoutHoldId: true, amountTotal: true,
+        currency: true, stripeFeeObservedAt: true, stripeFeeCents: true },
+    });
+    results = await checkPreviewFees(stripe, rows);
+  } catch {
+    return <p>Sandbox fee check unavailable. No records changed.</p>;
+  }
+  return <ul>{results.map(({ number, fee, state }) =>
+      <li key={number}>Order #{number} · {state}{fee !== null && <> · {centsLabel(BigInt(fee), "usd")}</>}</li>
+    )}</ul>;
+}
+
+export default async function ReconciliationPage({ searchParams }: {
+  searchParams: Promise<{ checkFees?: string }>;
+}) {
   await requireAdmin();
+  const preview = process.env.VERCEL_ENV === "preview" &&
+    process.env.VERCEL_GIT_COMMIT_REF === "codex/marketplace-launch-reconciliation" &&
+    /^outfitinabag-site-svnk-[a-z0-9]+-jholt19s-projects\.vercel\.app$/.test(process.env.VERCEL_URL ?? "");
+  const check = preview && (await searchParams).checkFees === "1";
   const [totals, exceptions, plans, balances, payables] = await Promise.all([
     marketplaceTotals(), reconciliationExceptions(),
     prisma.recoveryPlan.findMany({ orderBy: { createdAt: "desc" }, take: 30 }),
@@ -40,6 +69,11 @@ export default async function ReconciliationPage() {
   return <main className="mx-auto max-w-5xl space-y-6 px-4 py-10">
     <Link href="/admin/payouts/protection" className="underline">Financial protection</Link>
     <h1 className="text-3xl font-semibold">Marketplace reconciliation</h1>
+    {preview && <section className="space-y-2 rounded-2xl border p-5">
+      <h2 className="font-semibold">Sandbox fee check</h2>
+      {check ? <FeeCheck /> : <a className="underline" href="?checkFees=1">Check Stripe fees for #1001 and #1003</a>}
+      <p className="text-sm">Read only. This check leaves recorded fees and transfers unchanged.</p>
+    </section>}
     {!totals.length && <p>No financial activity has been recorded.</p>}
     {totals.map(({ currency, totals: amounts, netRecordedRevenue }) => <section key={currency} className="space-y-3 rounded-2xl border p-5">
       <h2 className="text-xl font-semibold">{currency.toUpperCase()}</h2>
@@ -48,7 +82,11 @@ export default async function ReconciliationPage() {
           <dt>{label}</dt><dd className="font-semibold">{centsLabel(amounts.get(kind) ?? BigInt(0), currency)}</dd>
         </div>)}
       </dl>
-      <p>Recorded net commission after refund adjustments and observed fees: <strong>{centsLabel(netRecordedRevenue, currency)}</strong></p>
+      <p>Commission after refunds, before fees · <strong>{centsLabel(
+        netRecordedRevenue + (amounts.get("PROCESSING_FEE") ?? BigInt(0)), currency)}</strong></p>
+      <p>Commission after recorded fees · <strong>{centsLabel(netRecordedRevenue, currency)}</strong></p>
+      {exceptions.some(row => row.code === "STRIPE_FEE_MISSING") &&
+        <p className="font-semibold text-amber-800">Provisional amount. Some orders are missing processing fees.</p>}
       <p>Open dispute and vendor recovery amounts may overlap. Treat them as separate exposures and review missing fees and historical exceptions before closing the books.</p>
     </section>)}
     <section className="space-y-3 rounded-2xl border p-5">
