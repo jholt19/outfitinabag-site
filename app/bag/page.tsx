@@ -154,13 +154,13 @@ export default async function BagPage({
         </p>
       </section>
 
-      <section className="mt-8 grid gap-6 lg:grid-cols-[1fr_380px]">
+      <section className="mt-8 grid grid-cols-1 gap-6 [overflow-wrap:anywhere] lg:grid-cols-[minmax(0,1fr)_380px]">
         {/* CART ITEMS */}
         <div className="space-y-5">
           {items.map((item) => (
             <article
               key={item.id}
-              className="grid gap-5 rounded-[28px] border border-black/10 bg-white p-5 shadow-sm md:grid-cols-[180px_1fr]"
+              className="grid grid-cols-1 gap-5 rounded-[28px] border border-black/10 bg-white p-5 shadow-sm md:grid-cols-[180px_1fr]"
             >
               <Link href={`/outfits/${item.bundle.id}`}>
                 {item.bundle.image ? (
@@ -207,7 +207,7 @@ export default async function BagPage({
                   <form
                     action="/api/cart/update"
                     method="POST"
-                    className="flex items-center gap-2"
+                    className="flex flex-wrap items-center gap-2"
                   >
                     <input
                       type="hidden"
@@ -280,13 +280,13 @@ export default async function BagPage({
                 Promo Code
               </label>
 
-              <div className="flex gap-2">
+              <div className="flex min-w-0 gap-2">
                 <input
                   type="text"
                   name="promo"
                   defaultValue={promoCode}
                   placeholder="WELCOME10"
-                  className="flex-1 rounded-full border border-black/10 bg-[#f7f5f2] px-4 py-3 text-sm font-semibold uppercase text-black"
+                  className="min-w-0 flex-1 rounded-full border border-black/10 bg-[#f7f5f2] px-4 py-3 text-sm font-semibold uppercase text-black"
                 />
 
                 <button
