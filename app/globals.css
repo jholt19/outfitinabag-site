@@ -33,3 +33,19 @@ body {
 html, body {
   background: var(--cream);
 }
+
+/* Press immediately and ease back on release. */
+@layer base {
+  :where(button, [role="button"], input:is([type="button"], [type="submit"], [type="reset"]), a.rounded-full):not(:disabled, [aria-disabled="true"]) {
+    cursor: pointer;
+    transition: scale 120ms ease-out, box-shadow 120ms ease-out;
+  }
+}
+
+:is(button, [role="button"], input:is([type="button"], [type="submit"], [type="reset"]), a.rounded-full):not(:disabled, [aria-disabled="true"]):active {
+  box-shadow: inset 0 3px 6px rgb(0 0 0 / 32%), inset 0 0 0 100vmax rgb(128 128 128 / 24%);
+  transition-duration: 0s;
+  @media (prefers-reduced-motion: no-preference) {
+    scale: 0.96;
+  }
+}

@@ -1,3 +1,4 @@
+import SubmitButton from "./SubmitButton";
 import { showReturnInstructions } from "@/lib/buyer-payments";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
@@ -17,6 +18,7 @@ async function customer() {
 async function requestReturn(form: FormData) {
   "use server";
   const userId = await customer();
+  let saved;
   try {
     const file = form.get("evidence");
     let evidence;
@@ -28,7 +30,7 @@ async function requestReturn(form: FormData) {
       if (!jpeg && !png) throw new Error("Use a JPEG or PNG photo.");
       evidence = { bytes, type: jpeg ? "image/jpeg" : "image/png" };
     }
-    await requestShipmentReturn({
+    saved = await requestShipmentReturn({
       userId, shipmentId: String(form.get("shipmentId")), orderItemId: String(form.get("orderItemId")),
       quantity: Number(form.get("quantity")), reason: String(form.get("reason")), evidence,
     });
@@ -36,6 +38,7 @@ async function requestReturn(form: FormData) {
     redirect("/account/returns?error=request");
   }
   revalidatePath("/account/returns");
+  redirect(`/account/returns?submitted=${encodeURIComponent(saved.id)}#return-confirmation`);
 }
 
 async function saveTracking(form: FormData) {
@@ -49,24 +52,30 @@ async function saveTracking(form: FormData) {
   revalidatePath("/account/returns");
 }
 
-export default async function ReturnsPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+export default async function ReturnsPage({ searchParams }: { searchParams: Promise<{ error?: string; submitted?: string }> }) {
   const userId = await customer();
-  const { error } = await searchParams;
+  const { error, submitted } = await searchParams;
   const [shipments, requests] = await Promise.all([
     prisma.shipment.findMany({ where: { order: { clerkUserId: userId, status: "paid" } },
       include: { order: true, lines: { include: { orderItem: true, returnLines: { include: { request: true } } } } },
       orderBy: { createdAt: "desc" }, take: 100 }),
     prisma.returnRequest.findMany({ where: { order: { clerkUserId: userId } },
-      select: { id: true, reason: true, status: true, shipBy: true, instructions: true, returnTracking: true, decisionReason: true,
+      select: { id: true, order: { select: { orderNumber: true } }, reason: true, status: true, shipBy: true, instructions: true, returnTracking: true, decisionReason: true,
         lines: { select: { quantity: true, shipmentLine: { select: { orderItem: { select: { title: true } } } } } },
         refunds: { select: { status: true, merchandiseCents: true, shippingCents: true, taxCents: true, currency: true } } },
       orderBy: { requestedAt: "desc" }, take: 100 }),
   ]);
+  const receipt = requests.find(row => row.id === submitted);
   const now = new Date();
   return <main className="mx-auto max-w-5xl space-y-8 px-4 py-10">
     <Link href="/account" className="underline">My account</Link>
     <h1 className="text-3xl font-semibold">Shipments and returns</h1>
-    {error && <p role="alert" className="rounded-xl bg-red-50 p-4">We couldn’t save your update. Check the deadline, quantity, tracking, or photo and try again. Contact support if you need help.</p>}
+    {receipt && <div id="return-confirmation" role="status" className="scroll-mt-24 rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-950">
+      <strong>Return request received for order #{receipt.order.orderNumber}</strong>
+      {receipt.lines.map(line => <p key={line.shipmentLine.orderItem.title}>{line.quantity} × {line.shipmentLine.orderItem.title}</p>)}
+      <a href="#requests" className="underline">View return requests</a>
+    </div>}
+    {error && <p role="alert" className="rounded-xl bg-red-50 p-4">We couldn’t save your update. Check your return requests below before trying again. Contact support if you need help.</p>}
     <section className="space-y-4">
       <h2 className="text-xl font-semibold">Your shipments</h2>
       {!shipments.length && <p>There are no tracked shipments yet.</p>}
@@ -84,6 +93,8 @@ export default async function ReturnsPage({ searchParams }: { searchParams: Prom
               .reduce((sum, entry) => sum + entry.quantity, 0);
             return <div key={line.orderItemId} className="space-y-2 border-t pt-3">
               <strong>{line.orderItem.title}</strong>
+              {line.returnLines.filter(({ request }) => request.status === "REQUESTED").map(({ request, quantity }) =>
+                <p key={request.id} className="font-medium text-emerald-800">Return requested for {quantity} of {line.quantity} · Awaiting review</p>)}
               {eligible && remaining > 0 && <form action={requestReturn} className="grid max-w-lg gap-3">
                 <input type="hidden" name="shipmentId" value={shipment.id} /><input type="hidden" name="orderItemId" value={line.orderItemId} />
                 <label>Quantity <input type="number" name="quantity" min="1" max={remaining} defaultValue={1} required /></label>
@@ -93,7 +104,7 @@ export default async function ReturnsPage({ searchParams }: { searchParams: Prom
                   <option value="DAMAGED">Damaged</option><option value="DEFECTIVE">Defective</option><option value="INCORRECT">Incorrect item</option>
                 </select></label>
                 <label>Supporting photo (optional, JPEG or PNG, up to 512 KB) <input name="evidence" type="file" accept="image/jpeg,image/png" /></label>
-                <button className="w-fit rounded-full bg-black px-4 py-2 text-white">Request return</button>
+                <SubmitButton />
               </form>}
             </div>;
           })}
@@ -101,10 +112,10 @@ export default async function ReturnsPage({ searchParams }: { searchParams: Prom
       })}
     </section>
     <section className="space-y-4">
-      <h2 className="text-xl font-semibold">Your return requests</h2>
+      <h2 id="requests" className="scroll-mt-24 text-xl font-semibold">Your return requests</h2>
       {!requests.length && <p>You haven’t requested a return.</p>}
       {requests.map((row) => <article className="space-y-2 rounded-2xl border p-5" key={row.id}>
-        <h3 className="font-semibold">{row.lines.map((line) => line.shipmentLine.orderItem.title).join(", ")}</h3>
+        <h3 className="font-semibold">Order #{row.order.orderNumber} · {row.lines.map((line) => `${line.quantity} × ${line.shipmentLine.orderItem.title}`).join(", ")}</h3>
         <p>{row.status.replaceAll("_", " ").toLowerCase()} · {row.reason?.toLowerCase()}</p>
         {showReturnInstructions(row) && row.instructions && <p className="whitespace-pre-wrap">{row.instructions}</p>}
         {row.decisionReason && <p>{row.decisionReason}</p>}
@@ -114,7 +125,7 @@ export default async function ReturnsPage({ searchParams }: { searchParams: Prom
         {showReturnInstructions(row) && row.shipBy && row.shipBy > now && <form action={saveTracking} className="flex flex-wrap gap-2">
           <input type="hidden" name="id" value={row.id} />
           <label>Return tracking <input className="rounded border px-2" name="tracking" required /></label>
-          <button className="rounded-full border px-3">Save tracking</button>
+          <SubmitButton tracking />
         </form>}
       </article>)}
     </section>
