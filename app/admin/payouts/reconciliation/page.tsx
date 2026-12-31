@@ -1,5 +1,5 @@
 import { requirePreviewDatabase } from "@/lib/preview-isolation";
-import { checkPreviewFees } from "@/lib/preview-fees";
+import { checkPreviewFees, feePlan, recordPreviewFees } from "@/lib/preview-fees";
 import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/admin";
@@ -29,8 +29,30 @@ const labels: Record<string, string> = {
   CHARGEBACK_LOST: "Lost chargebacks", VENDOR_RECOVERY_OUTSTANDING: "Outstanding vendor recovery",
 };
 
+function isFeePreview() {
+  return process.env.VERCEL_ENV === "preview" &&
+    process.env.VERCEL_GIT_COMMIT_REF === "codex/marketplace-launch-reconciliation" &&
+    /^outfitinabag-site-svnk-[a-z0-9]+-jholt19s-projects\.vercel\.app$/.test(process.env.VERCEL_URL ?? "");
+}
+
+async function saveFees() {
+  "use server";
+  await requireAdmin();
+  if (!isFeePreview()) throw new Error("Restricted Preview required");
+  try {
+    requirePreviewDatabase(process.env);
+    const stripe = checkoutSandbox();
+    if (!stripe) throw new Error("Sandbox unavailable");
+    await recordPreviewFees(prisma, stripe);
+  } catch {
+    throw new Error("Fee update could not be confirmed. Reload and check both orders.");
+  }
+  revalidatePath("/admin/payouts/reconciliation");
+  revalidatePath("/admin/payouts/protection");
+}
+
 async function FeeCheck() {
-  let results;
+  let results, plan;
   try {
     requirePreviewDatabase(process.env);
     const stripe = checkoutSandbox();
@@ -38,25 +60,31 @@ async function FeeCheck() {
     const rows = await prisma.order.findMany({
       where: { orderNumber: { in: [1001, 1003] }, status: "paid", settlementType: "PLATFORM",
         stripeSessionId: { startsWith: "cs_test_" } },
-      select: { orderNumber: true, stripePaymentId: true, checkoutHoldId: true, amountTotal: true,
+      select: { id: true, orderNumber: true, stripePaymentId: true, checkoutHoldId: true, amountTotal: true,
         currency: true, stripeFeeObservedAt: true, stripeFeeCents: true },
     });
     results = await checkPreviewFees(stripe, rows);
+    plan = feePlan(rows, results);
   } catch {
     return <p>Sandbox fee check unavailable. No records changed.</p>;
   }
-  return <ul>{results.map(({ number, fee, state }) =>
+  return <><ul>{results.map(({ number, fee, state }) =>
       <li key={number}>Order #{number} · {state}{fee !== null && <> · {centsLabel(BigInt(fee), "usd")}</>}</li>
-    )}</ul>;
+    )}</ul>
+    {plan && plan.length > 0 && <form action={saveFees}>
+      <button className="rounded-full bg-black px-4 py-2 text-white" type="submit">
+        Record verified fees · {centsLabel(BigInt(plan.reduce((sum, item) => sum + item.fee, 0)), "usd")}
+      </button>
+    </form>}
+    {!plan && <p>Saving disabled. Review the order and fee details.</p>}
+  </>;
 }
 
 export default async function ReconciliationPage({ searchParams }: {
   searchParams: Promise<{ checkFees?: string }>;
 }) {
   await requireAdmin();
-  const preview = process.env.VERCEL_ENV === "preview" &&
-    process.env.VERCEL_GIT_COMMIT_REF === "codex/marketplace-launch-reconciliation" &&
-    /^outfitinabag-site-svnk-[a-z0-9]+-jholt19s-projects\.vercel\.app$/.test(process.env.VERCEL_URL ?? "");
+  const preview = isFeePreview();
   const check = preview && (await searchParams).checkFees === "1";
   const [totals, exceptions, plans, balances, payables] = await Promise.all([
     marketplaceTotals(), reconciliationExceptions(),
@@ -72,7 +100,7 @@ export default async function ReconciliationPage({ searchParams }: {
     {preview && <section className="space-y-2 rounded-2xl border p-5">
       <h2 className="font-semibold">Sandbox fee check</h2>
       {check ? <FeeCheck /> : <a className="underline" href="?checkFees=1">Check Stripe fees for #1001 and #1003</a>}
-      <p className="text-sm">Read only. This check leaves recorded fees and transfers unchanged.</p>
+      <p className="text-sm">Checking is read-only. Saving updates missing Preview fee records only. No funds move.</p>
     </section>}
     {!totals.length && <p>No financial activity has been recorded.</p>}
     {totals.map(({ currency, totals: amounts, netRecordedRevenue }) => <section key={currency} className="space-y-3 rounded-2xl border p-5">

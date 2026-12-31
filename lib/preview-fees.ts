@@ -49,3 +49,46 @@ export async function checkPreviewFees(stripe: Stripe, rows: FeeOrder[]) {
     }
   }));
 }
+
+const expected = [
+  { number: 1001, id: "cmy09c356000158ugz9g8xxap", fee: 239 },
+  { number: 1003, id: "cmy63fpyk0001gnilw21dxawn", fee: 204 },
+];
+
+export function feePlan(rows: (FeeOrder & { id: string })[], results: Awaited<ReturnType<typeof checkPreviewFees>>) {
+  if (rows.length !== 2 || results.length !== 2) return null;
+  const updates = [];
+  for (const { number, id, fee } of expected) {
+    const row = rows.find(r => r.orderNumber === number && r.id === id);
+    if (!row || results.find(r => r.number === number)?.fee !== fee) return null;
+    if (row.stripeFeeObservedAt !== null) {
+      if (row.stripeFeeCents !== fee) return null;
+      continue;
+    }
+    if (row.stripeFeeCents !== 0) return null;
+    updates.push({ row, fee });
+  }
+  return updates;
+}
+
+export async function recordPreviewFees(db: import("@prisma/client").PrismaClient, stripe: Stripe) {
+  const rows = await db.order.findMany({
+    where: { id: { in: expected.map(e => e.id) }, status: "paid", settlementType: "PLATFORM",
+      stripeSessionId: { startsWith: "cs_test_" } },
+    select: { id: true, orderNumber: true, stripePaymentId: true, checkoutHoldId: true, amountTotal: true,
+      currency: true, stripeSessionId: true, stripeFeeObservedAt: true, stripeFeeCents: true },
+  });
+  const plan = feePlan(rows, await checkPreviewFees(stripe, rows));
+  if (!plan) throw new Error("Unexpected fee evidence");
+  if (!plan.length) return;
+  await db.$transaction(async tx => {
+    const now = new Date();
+    for (const { row, fee } of plan) {
+      const result = await tx.order.updateMany({
+        where: { ...row, status: "paid", settlementType: "PLATFORM" },
+        data: { stripeFeeCents: fee, stripeFeeCheckedAt: now, stripeFeeObservedAt: now },
+      });
+      if (result.count !== 1) throw new Error("Order changed during verification");
+    }
+  });
+}
