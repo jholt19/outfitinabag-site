@@ -1,3 +1,4 @@
+import { confirmationReview } from "@/lib/notification-review";
 import { EmailTest } from "./EmailTest";
 import { previewEmailSetup } from "@/lib/email-test";
 import Link from "next/link";
@@ -31,7 +32,7 @@ export default async function CheckoutExceptions() {
   await requireAdmin();
   const setup = previewEmailSetup();
   const now = new Date();
-  const [orders, holds, confirmations] = await Promise.all([
+  const [orders, holds, confirmations, queued, attempted, review, accepted] = await Promise.all([
     prisma.order.findMany({
       where: { status: "paid_exception", exceptionResolvedAt: null },
       select: { id: true, orderNumber: true, exceptionCode: true },
@@ -47,9 +48,13 @@ export default async function CheckoutExceptions() {
         status: "paid", confirmationSentAt: null,
         confirmationClaimedAt: { lte: new Date(now.getTime() - 5 * 60_000) },
       },
-      select: { id: true, orderNumber: true },
+      select: { id: true, orderNumber: true, email: true, stripeSessionId: true, createdAt: true, confirmationClaimedAt: true },
       orderBy: { createdAt: "asc" }, take: 100,
     }),
+    prisma.fulfillmentNotice.count({ where: { sentAt: null, needsReview: false, firstAttemptAt: null } }),
+    prisma.fulfillmentNotice.count({ where: { sentAt: null, needsReview: false, firstAttemptAt: { not: null } } }),
+    prisma.fulfillmentNotice.count({ where: { sentAt: null, needsReview: true } }),
+    prisma.fulfillmentNotice.count({ where: { sentAt: { not: null } } }),
   ]);
   return (
     <main className="mx-auto max-w-5xl space-y-8 px-4 py-10">
@@ -90,9 +95,24 @@ export default async function CheckoutExceptions() {
       <section className="space-y-3 rounded-2xl border border-black/10 p-5">
         <h2 className="text-xl font-semibold">Confirmations awaiting provider review</h2>
         {!confirmations.length && <p>No confirmation emails awaiting review.</p>}
+        {confirmations.length > 0 && <p>These attempts have no recorded acceptance. Check Resend before taking action.</p>}
         {confirmations.map((order) => (
-          <p key={order.id}><Link href={`/admin/orders/${order.id}`} className="underline">Order {order.orderNumber}</Link></p>
+          <p key={order.id}><Link href={`/admin/orders/${order.id}`} className="underline">Order {order.orderNumber}</Link>
+            {" · Last claim "}{order.confirmationClaimedAt?.toISOString()}<br />
+            {confirmationReview(order, now, process.env.VERCEL_ENV === "preview")}
+          </p>
         ))}
+      </section>
+      <section className="space-y-3 rounded-2xl border border-black/10 p-5">
+        <h2 className="text-xl font-semibold">Notification queue</h2>
+        <p>Shipping, returns, refunds and vendor decisions. Order confirmations and sample emails are tracked separately.</p>
+        <ul>
+          <li>Waiting for first attempt · {queued}</li>
+          <li>In progress or awaiting retry · {attempted}</li>
+          <li>Needs review · {review}</li>
+          <li>Recorded as sent · {accepted}</li>
+        </ul>
+        <p>These counts do not confirm inbox delivery. Opening this page sends no messages.</p>
       </section>
     </main>
   );

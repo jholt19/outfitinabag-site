@@ -1,3 +1,4 @@
+import { confirmationWindowMs } from "@/lib/notification-review";
 import type Stripe from "stripe";
 import { Prisma, type Order } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -56,7 +57,7 @@ export async function retryPreviewConfirmations(now = new Date()) {
   const outcomes = { sent: 0, review: 0, skipped: 0 };
   if (process.env.VERCEL_ENV !== "preview" || process.env.MARKETPLACE_CONFIRMATION_RETRIES !== "enabled" ||
       !process.env.RESEND_API_KEY) return outcomes;
-  const cutoff = new Date(now.getTime() - 20 * 60 * 60_000);
+  const cutoff = new Date(now.getTime() - confirmationWindowMs);
   const rows = await prisma.order.findMany({
     where: { status: "paid", checkoutHoldId: { not: null }, stripeSessionId: { startsWith: "cs_test_" },
       email: { not: null }, confirmationSentAt: null, createdAt: { gt: cutoff },

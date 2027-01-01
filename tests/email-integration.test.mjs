@@ -73,3 +73,13 @@ test("setup identifies missing settings without disclosing credentials", async (
   assert.match(previewEmailSetup(env).issue, /dedicated/);
   assert.equal(previewEmailSetup({ ...env, VERCEL_ENV: "production" }), null);
 });
+
+test("historical Preview confirmations distinguish fixture addresses without reporting delivery", async () => {
+  const { confirmationReview } = await import("../lib/notification-review.ts");
+  const order = { email: "buyer+clerk_test@example.com", stripeSessionId: "cs_test_fixture", createdAt: new Date(0) };
+  const cutoff = new Date(72000000);
+  assert.match(confirmationReview(order, cutoff, true), /Reserved example.*window closed/);
+  assert.doesNotMatch(confirmationReview(order, new Date(71999999), true), /closed/);
+  assert.doesNotMatch(confirmationReview(order, cutoff, false), /Reserved|closed/);
+  assert.doesNotMatch(confirmationReview({ ...order, email: "buyer@otherexample.com" }, cutoff, true), /Reserved|buyer/);
+});
