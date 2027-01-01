@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { verifyDelivery } from "@/lib/shipment-workflow";
 
 export async function POST(req: Request) {
+  if (process.env.VERCEL_ENV === "production") return new Response(null, { status: 404 });
   const secret = process.env.MARKETPLACE_CARRIER_WEBHOOK_SECRET;
   const signature = req.headers.get("x-carrier-signature") ?? "";
   if (process.env.MARKETPLACE_CHECKOUT_SANDBOX !== "enabled" || !secret || !/^[a-f0-9]{64}$/i.test(signature)) {
