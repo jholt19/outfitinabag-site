@@ -1,5 +1,5 @@
 import { pathToFileURL } from "node:url";
-import { previewDatabaseTarget } from "../lib/preview-isolation.ts";
+import { orderSender, previewDatabaseTarget } from "../lib/preview-isolation.ts";
 
 function databaseTarget(value, pooled) {
   try {
@@ -64,8 +64,8 @@ export function checkProductionConfig(env) {
   check(env.MARKETPLACE_SETTLEMENT_ANCHOR === "delivery" && has("MARKETPLACE_SETTLEMENT_DELAY_HOURS", /^\d{1,4}$/) &&
     env.MARKETPLACE_SETTLEMENT_PROCESSING_FEES === "platform" && env.MARKETPLACE_SETTLEMENT_SHIPPING_PROCEEDS === "hold" &&
     env.MARKETPLACE_NEGATIVE_BALANCE_RECOVERY === "manual", "Delivery settlement and recovery policy");
-  check(has("RESEND_API_KEY", /^re_\S+$/) && has("EMAIL_FROM", /^[^\r\n]*?[^\s@<>]+@([a-z0-9-]+\.)*outfitinabag\.com>?$/i),
-    "Resend key format and branded sender");
+  check(has("RESEND_API_KEY", /^re_\S+$/) && env.EMAIL_FROM === orderSender,
+    "Resend key format and official order sender");
   check(imageAccount(env), "Cloudinary account and upload credentials");
   const privateValues = new Set(Object.entries(env).filter(([k,v]) =>
     v && !k.startsWith("NEXT_PUBLIC_") && /SECRET|DATABASE_URL|SHIPPING_KEY|API_KEY|CLOUDINARY_URL/.test(k)).map(([,v]) => v));

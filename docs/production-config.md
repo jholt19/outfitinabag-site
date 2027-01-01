@@ -14,3 +14,7 @@ Exit 1 lists findings by fixed label. Exit 0 only means the supplied values pass
 ## Release decision
 
 Keep commercial launch blocked until a separately reviewed live adapter exists, populated database recovery is rehearsed, and the signed-in mobile purchase and return journeys pass. Follow the rollback procedure in launch-readiness-audit.md. No database migration is required for this checker or the production carrier guard.
+
+## Transactional email sender
+
+The approved production sender is `orders@outfitinabag.com`. The marketplace release uses this fixed address across order confirmations, shipping, returns and vendor notifications. Set a Production-only EMAIL_FROM to that exact address for configuration consistency before launch. Keep the restricted Preview sender on onboarding@resend.dev. Separate the shared Resend credential into environment-specific sending-only credentials before launch. Verify an inbox or forwarding route for customer replies separately from domain verification.

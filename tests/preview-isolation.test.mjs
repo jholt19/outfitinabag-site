@@ -48,3 +48,10 @@ test("checkout requires the approved Preview commit, branch, request origin and 
   ]) assert.throws(() => verifiedPreviewCheckoutOrigin(request, { ...env, ...overrides }), /not verified/);
   assert.throws(() => verifiedPreviewCheckoutOrigin("https://older-preview.vercel.app/api/create-checkout-session", env));
 });
+
+test("production sender stays fixed while Preview remains isolated", () => {
+  for (const EMAIL_FROM of [undefined, "onboarding@resend.dev", "other@outfitinabag.com"]) {
+    assert.equal(marketplaceEmailSender("fallback", {VERCEL_ENV:"production", EMAIL_FROM}), "orders@outfitinabag.com");
+    assert.equal(marketplaceEmailSender("fallback", {VERCEL_ENV:"preview", EMAIL_FROM}), "onboarding@resend.dev");
+  }
+});

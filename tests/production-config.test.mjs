@@ -20,7 +20,7 @@ const fixture = {
   MARKETPLACE_SETTLEMENT_DELAY_HOURS: "360", MARKETPLACE_SETTLEMENT_PROCESSING_FEES: "platform",
   MARKETPLACE_SETTLEMENT_SHIPPING_PROCEEDS: "hold", MARKETPLACE_NEGATIVE_BALANCE_RECOVERY: "manual",
   CLOUDINARY_CLOUD_NAME:"fixture", CLOUDINARY_API_KEY:"1234", CLOUDINARY_API_SECRET:"fixture-secret",
-  RESEND_API_KEY: "re_fixture", EMAIL_FROM: "Orders <orders@outfitinabag.com>",
+  RESEND_API_KEY: "re_fixture", EMAIL_FROM: "orders@outfitinabag.com",
 };
 
 test("complete fixture never enables payments and every required input is checked", () => {
@@ -39,7 +39,7 @@ test("rejects crossed environments, weak TLS, incorrect routing and shared crede
     AUDIT_PREVIEW_DATABASE_TARGET:fixture.AUDIT_PRODUCTION_DATABASE_TARGET,
     CLOUDINARY_URL:"cloudinary://1234:fixture-secret@other", NEXT_PUBLIC_COPY:fixture.CRON_SECRET,
     CRON_SECRET:fixture.MARKETPLACE_CARRIER_WEBHOOK_SECRET, NEXT_PUBLIC_TEST:fixture.STRIPE_SECRET_KEY,
-    STRIPE_CONNECT_WEBHOOK_SECRET:fixture.STRIPE_WEBHOOK_SECRET, EMAIL_FROM:"onboarding@resend.dev",
+    STRIPE_CONNECT_WEBHOOK_SECRET:fixture.STRIPE_WEBHOOK_SECRET, EMAIL_FROM:"other@outfitinabag.com",
   })) assert.ok(checkProductionConfig({...fixture,[name]:value}).issues.length, name);
 });
 

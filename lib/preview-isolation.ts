@@ -45,6 +45,10 @@ export function verifiedPreviewCheckoutOrigin(requestUrl: string, env: NodeJS.Pr
   return origin;
 }
 
+export const orderSender = "orders@outfitinabag.com";
+
 export function marketplaceEmailSender(fallback: string, env: NodeJS.ProcessEnv = process.env) {
-  return env.VERCEL_ENV === "preview" ? "onboarding@resend.dev" : env.EMAIL_FROM || fallback;
+  if (env.VERCEL_ENV === "preview") return "onboarding@resend.dev";
+  if (env.VERCEL_ENV === "production") return orderSender;
+  return env.EMAIL_FROM || fallback;
 }
