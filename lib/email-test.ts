@@ -2,17 +2,30 @@ import { Resend } from "resend";
 import { confirmationContent } from "@/lib/emails";
 import { orderSender } from "@/lib/preview-isolation";
 
-export function testInbox(env = process.env) {
+export function previewEmailSetup(env = process.env) {
+  if (env.VERCEL_ENV !== "preview") return null;
+  if (env.VERCEL_GIT_COMMIT_REF !== "codex/marketplace-launch-reconciliation") {
+    return { issue: "The required Preview branch could not be confirmed." };
+  }
   const inbox = env.MARKETPLACE_PREVIEW_TEST_INBOX;
-  if (env.VERCEL_ENV !== "preview" || env.VERCEL_GIT_COMMIT_REF !== "codex/marketplace-launch-reconciliation" ||
-      !env.MARKETPLACE_PREVIEW_TEST_EMAIL_KEY?.startsWith("re_") ||
-      env.MARKETPLACE_PREVIEW_TEST_EMAIL_KEY === env.RESEND_API_KEY ||
-      !inbox || !/^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[a-zA-Z]{2,}$/.test(inbox)) return null;
-  return inbox;
+  const key = env.MARKETPLACE_PREVIEW_TEST_EMAIL_KEY;
+  const issues: string[] = [];
+  if (!inbox) issues.push("MARKETPLACE_PREVIEW_TEST_INBOX is missing.");
+  else if (!/^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[a-zA-Z]{2,}$/.test(inbox)) {
+    issues.push("Enter one test inbox address without spaces or extra lines.");
+  }
+  if (!key) issues.push("MARKETPLACE_PREVIEW_TEST_EMAIL_KEY is missing.");
+  else if (!key.startsWith("re_") || /\s/.test(key)) {
+    issues.push("Check the test key format for missing characters, spaces or extra lines.");
+  } else if (key === env.RESEND_API_KEY) {
+    issues.push("Use a dedicated test key different from RESEND_API_KEY.");
+  }
+  if (issues.length || !inbox) return { issue: issues.join(" ") };
+  return { inbox };
 }
 
 export async function sendSample() {
-  const to = testInbox();
+  const to = previewEmailSetup()?.inbox;
   if (!to) return "Test delivery is disabled.";
   const client = new Resend(process.env.MARKETPLACE_PREVIEW_TEST_EMAIL_KEY);
   try {

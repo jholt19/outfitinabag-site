@@ -60,3 +60,16 @@ test("admin test is restricted to one Preview branch, key and inbox", async () =
     assert.equal(sent.at(-1).options.idempotencyKey, sent[0].options.idempotencyKey);
   }
 });
+
+test("setup identifies missing settings without disclosing credentials", async () => {
+  const { previewEmailSetup } = await import("../lib/email-test.ts");
+  const env = { VERCEL_ENV: "preview", VERCEL_GIT_COMMIT_REF: "codex/marketplace-launch-reconciliation" };
+  assert.match(previewEmailSetup(env).issue, /INBOX.*EMAIL_KEY/);
+  env.MARKETPLACE_PREVIEW_TEST_INBOX = "owner@example.invalid";
+  env.MARKETPLACE_PREVIEW_TEST_EMAIL_KEY = "re_private ";
+  assert.match(previewEmailSetup(env).issue, /format/);
+  assert.doesNotMatch(JSON.stringify(previewEmailSetup(env)), /private|owner/);
+  env.RESEND_API_KEY = env.MARKETPLACE_PREVIEW_TEST_EMAIL_KEY = "re_private";
+  assert.match(previewEmailSetup(env).issue, /dedicated/);
+  assert.equal(previewEmailSetup({ ...env, VERCEL_ENV: "production" }), null);
+});
