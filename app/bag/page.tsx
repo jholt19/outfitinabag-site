@@ -1,3 +1,4 @@
+import CheckoutButton from "./CheckoutButton";
 import type { PromoCode } from "@prisma/client";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
@@ -365,12 +366,7 @@ export default async function BagPage({
 
             {promo && <input type="hidden" name="promo" value={promo.code} />}
 
-            <button
-              type="submit"
-              className="inline-flex w-full justify-center rounded-full bg-black px-6 py-4 text-sm font-semibold text-white transition hover:opacity-90"
-            >
-              Checkout Securely
-            </button>
+            <CheckoutButton />
           </form>
 
           <Link

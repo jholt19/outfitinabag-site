@@ -197,6 +197,25 @@ test("one idempotent discounted multi-vendor checkout consumes holds and sends o
   assert.equal(order.paymentEvents.length, 1);
   assert.equal(emails.filter(({ idempotencyKey }) => idempotencyKey === `order-confirmation/${order.id}`).length, 1);
   assert.ok(order.confirmationSentAt);
+  // Simulate provider acceptance followed by a lost local acknowledgement.
+  const { retryPreviewConfirmations } = await import("../lib/finalize-order.ts");
+  const env = process.env;
+  try {
+    process.env = { ...env, VERCEL_ENV: "preview", RESEND_API_KEY: "fixture", MARKETPLACE_CONFIRMATION_RETRIES: "enabled" };
+    const where = { id: order.id };
+    await prisma.order.update({ where, data: { confirmationSentAt: null } });
+    const later = minutes => new Date(order.confirmationClaimedAt.getTime() + minutes * 60000);
+    assert.equal((await retryPreviewConfirmations(later(14))).sent, 0);
+    assert.equal((await retryPreviewConfirmations(later(1201))).sent, 0);
+    const concurrent = await Promise.all([retryPreviewConfirmations(later(16)), retryPreviewConfirmations(later(16))]);
+    assert.equal(concurrent[0].sent + concurrent[1].sent, 1);
+    assert.equal((await retryPreviewConfirmations(later(35))).sent, 0);
+    const attempts = emails.filter(e => e.idempotencyKey === `order-confirmation/${order.id}`);
+    assert.equal(attempts.length, 2);
+    assert.deepEqual(attempts[0], attempts[1]);
+  } finally {
+    process.env = env;
+  }
   assert.ok(!order.shippingAddressEncrypted.includes("1 Test St"));
   assert.equal(openShipping(order.shippingAddressEncrypted, order.stripeSessionId).address.line1, "1 Test St");
   assert.throws(() => openShipping(order.shippingAddressEncrypted, "wrong_session"));

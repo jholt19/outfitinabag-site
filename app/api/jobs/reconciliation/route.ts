@@ -1,3 +1,4 @@
+import { monitorJob } from "@/lib/job-monitor";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { checkoutSandbox } from "@/lib/checkout-sandbox";
 import { prisma } from "@/lib/prisma";
@@ -6,6 +7,10 @@ export const dynamic = "force-dynamic";
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
 export async function GET(req: Request) {
+  return monitorJob("reconciliation", () => run(req));
+}
+
+async function run(req: Request) {
   const secret = process.env.CRON_SECRET;
   if (!secret || !timingSafeEqual(digest(req.headers.get("authorization") ?? ""), digest(`Bearer ${secret}`))) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
