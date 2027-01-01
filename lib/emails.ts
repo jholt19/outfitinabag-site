@@ -6,6 +6,22 @@ const emailFrom = marketplaceEmailSender("onboarding@resend.dev");
 
 export const resend = resendApiKey ? new Resend(resendApiKey) : null;
 
+export function confirmationContent(orderNumber: string, total: string, sample = false) {
+  return {
+    subject: `${sample ? "[TEST] " : ""}Your OutfitInABag order ${orderNumber} is confirmed`,
+    html: `
+      <div style="font-family: Arial, sans-serif; line-height: 1.6;">
+        ${sample ? "<p>Test message only. No order was placed or payment taken.</p>" : ""}
+        <h1>Order confirmed</h1>
+        <p>Thank you for shopping with OutfitInABag.</p>
+        <p><strong>Order:</strong> ${orderNumber}</p>
+        <p><strong>Total:</strong> ${total}</p>
+        ${sample ? "" : "<p>You can view your order status from your account.</p>"}
+      </div>
+    `,
+  };
+}
+
 export async function sendOrderConfirmationEmail({
   to,
   orderNumber,
@@ -22,18 +38,9 @@ export async function sendOrderConfirmationEmail({
   const result = await resend.emails.send({
     from: emailFrom,
     to,
-    subject: `Your OutfitInABag order ${orderNumber} is confirmed`,
-    html: `
-      <div style="font-family: Arial, sans-serif; line-height: 1.6;">
-        <h1>Order confirmed</h1>
-        <p>Thank you for shopping with OutfitInABag.</p>
-        <p><strong>Order:</strong> ${orderNumber}</p>
-        <p><strong>Total:</strong> ${total}</p>
-        <p>You can view your order status from your account.</p>
-      </div>
-    `,
+    ...confirmationContent(orderNumber, total),
   }, { idempotencyKey });
-  if (result.error) throw new Error("Email provider declined confirmation.");
+  if (result.error || !result.data?.id) throw new Error("Email provider declined confirmation.");
 }
 
 export async function sendShippingUpdateEmail({

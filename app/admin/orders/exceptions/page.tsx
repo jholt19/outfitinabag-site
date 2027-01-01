@@ -1,3 +1,5 @@
+import { EmailTest } from "./EmailTest";
+import { testInbox } from "@/lib/email-test";
 import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/admin";
@@ -27,6 +29,7 @@ async function retryHold(form: FormData) {
 
 export default async function CheckoutExceptions() {
   await requireAdmin();
+  const inbox = testInbox();
   const now = new Date();
   const [orders, holds, confirmations] = await Promise.all([
     prisma.order.findMany({
@@ -52,6 +55,7 @@ export default async function CheckoutExceptions() {
     <main className="mx-auto max-w-5xl space-y-8 px-4 py-10">
       <Link href="/admin/orders" className="underline">Back to orders</Link>
       <h1 className="text-3xl font-semibold">Checkout exceptions</h1>
+      {inbox && <EmailTest inbox={inbox} />}
       <section className="space-y-3 rounded-2xl border border-black/10 p-5">
         <h2 className="text-xl font-semibold">Paid orders needing review</h2>
         <p>Confirm the payment and resolve the customer case in Stripe before acknowledging it here. Acknowledgment does not refund the payment.</p>

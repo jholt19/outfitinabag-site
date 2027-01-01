@@ -38,6 +38,6 @@ async function run(req: Request) {
   for (const row of reversals) count(`reversal_${await executeReversal(stripe, row.id).catch(() => "retry")}`);
   for (const row of dueReturns) await prisma.$transaction((tx) =>
     queueNotice(tx, `return-${row.id}-deadline`, row.order.email, `Your return shipping deadline is ${row.shipBy?.toISOString()}.`));
-  await sendDueNotices();
+  Object.assign(outcomes, await sendDueNotices());
   return Response.json(outcomes);
 }

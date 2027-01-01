@@ -16,7 +16,7 @@ let finalizeOrder;
 let openShipping;
 const emails = [];
 const notices = [];
-globalThis.marketplaceNoticeMock = { emails: { send: async (message, options) => { notices.push({ message, options }); return { data: {} }; } } };
+globalThis.marketplaceNoticeMock = { emails: { send: async (message, options) => { notices.push({ message, options }); return { data: { id: "mock-message" } }; } } };
 globalThis.marketplaceConfirmationMock = async (options) => { emails.push(options); };
 
 if (connection) {
@@ -285,6 +285,12 @@ test("one idempotent discounted multi-vendor checkout consumes holds and sends o
   assert.equal(refundWrites, 1);
   await sendDueNotices();
   await sendDueNotices();
+  for (const key of [`return-${returned.id}-requested`, `return-${returned.id}-approved`,
+    `return-${returned.id}-RECEIVE`, `return-${returned.id}-INSPECT`, `refund-${refund.id}-completed`]) {
+    const matching = notices.filter(n => n.options.idempotencyKey === key);
+    assert.equal(matching.length, 1);
+    assert.equal(matching[0].message.to, order.email);
+  }
   for (const { shipment } of shipments) {
     for (const action of ["shipped", "delivered"]) {
       assert.equal(notices.filter(({ options }) => options.idempotencyKey === `shipment-${shipment.id}-${action}`).length, 1);
@@ -385,4 +391,32 @@ test("restricted Preview rejects an older origin or policy without changing the 
     if (previousZone === undefined) delete process.env.MARKETPLACE_MARKET_TIME_ZONE;
     else process.env.MARKETPLACE_MARKET_TIME_ZONE = previousZone;
   }
+});
+
+test("concurrent vendor decisions queue once and retry only the selected notice", settings, async () => {
+  const { setVendorStatus } = await import("../lib/vendor-notifications.ts");
+  const { sendDueNotices } = await import("../lib/fulfillment-notices.ts");
+  const vendor = await prisma.vendor.create({ data: { name: "Vendor", email: crypto.randomUUID()+"@test.invalid", status: "pending" } });
+  const keys = (await Promise.all([1, 2].map(() => setVendorStatus(vendor.id, "approved")))).filter(Boolean);
+  assert.equal(keys.length, 1);
+  const [key] = keys;
+  const now = new Date();
+  const provider = globalThis.marketplaceNoticeMock.emails;
+  const original = provider.send;
+  try {
+    provider.send = async () => ({ error: "offline" });
+    assert.equal((await sendDueNotices(now, key)).noticeRetry, 1);
+  } finally { provider.send = original; }
+  assert.equal((await sendDueNotices(now, key)).noticeAccepted, 0);
+  const later = new Date(+now + 960000);
+  await Promise.all([1, 2].map(() => sendDueNotices(later, key)));
+  const row = await prisma.fulfillmentNotice.findUniqueOrThrow({ where: { key } });
+  assert.ok(row.sentAt);
+  assert.equal(row.nextAttemptAt, null);
+  assert.equal((await sendDueNotices(later, key)).noticeAccepted, 0);
+  assert.deepEqual(notices.filter(n => n.options.idempotencyKey === key).map(n => n.message.to), [vendor.email]);
+  const rejection = await setVendorStatus(vendor.id, "rejected");
+  assert.ok(rejection);
+  await setVendorStatus(vendor.id, "pending");
+  assert.equal((await sendDueNotices(later, rejection)).noticeAccepted, 0);
 });

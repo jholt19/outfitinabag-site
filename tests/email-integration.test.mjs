@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import test from "node:test";
+
+const sent = [];
+let response = { data: { id: "accepted" } };
+globalThis.FakeResend = class {
+  constructor(key) {
+    this.emails = { send: async (message, options) => {
+      sent.push({ key, message, options });
+      if (response instanceof Error) throw response;
+      return response;
+    } };
+  }
+};
+registerHooks({
+  resolve(name, context, resolve) {
+    if (name === "resend") return { shortCircuit: true, url: "data:text/javascript,export const Resend=globalThis.FakeResend" };
+    if (name === "@/lib/admin") return { shortCircuit: true, url: "data:text/javascript,export function requireAdmin(){if(!globalThis.admin)throw Error('Denied')}" };
+    return resolve(name.startsWith("@/") ? new URL("../" + name.slice(2) + ".ts", import.meta.url).href : name, context);
+  },
+});
+Object.assign(process.env, { VERCEL_ENV: "production", RESEND_API_KEY: "re_fixture" });
+const { sendOrderConfirmationEmail } = await import("../lib/emails.ts");
+const { testConfirmation } = await import("../app/admin/orders/exceptions/email-action.ts");
+
+test("confirmation requires an acceptance ID and preserves its delivery key", async () => {
+  const data = { to: "buyer@example.invalid", orderNumber: "100", total: "$10", idempotencyKey: "order-100" };
+  await sendOrderConfirmationEmail(data);
+  assert.equal(sent[0].message.from, "orders@outfitinabag.com");
+  assert.equal(sent[0].options.idempotencyKey, data.idempotencyKey);
+  assert.doesNotMatch(sent[0].message.subject, /TEST/);
+  response = {};
+  await assert.rejects(sendOrderConfirmationEmail(data), /declined/);
+});
+
+test("admin test is restricted to one Preview branch, key and inbox", async () => {
+  const config = { VERCEL_ENV: "preview", VERCEL_GIT_COMMIT_REF: "codex/marketplace-launch-reconciliation",
+    MARKETPLACE_PREVIEW_TEST_INBOX: "owner@example.invalid", MARKETPLACE_PREVIEW_TEST_EMAIL_KEY: "re_test" };
+  Object.assign(process.env, config);
+  sent.length = 0;
+  await assert.rejects(testConfirmation(), /Denied/);
+  globalThis.admin = true;
+  for (const change of [{ VERCEL_ENV: "production" }, { VERCEL_GIT_COMMIT_REF: "main" },
+    { MARKETPLACE_PREVIEW_TEST_EMAIL_KEY: "" }, { MARKETPLACE_PREVIEW_TEST_EMAIL_KEY: "re_fixture" },
+    { MARKETPLACE_PREVIEW_TEST_INBOX: "a@example.invalid,b@example.invalid" }]) {
+    Object.assign(process.env, config, change);
+    assert.match(await testConfirmation(), /disabled/);
+  }
+  assert.equal(sent.length, 0);
+  Object.assign(process.env, config);
+  response = { data: { id: "accepted" } };
+  assert.match(await testConfirmation(), /accepted/);
+  assert.equal(sent[0].key, "re_test");
+  assert.equal(sent[0].message.to, config.MARKETPLACE_PREVIEW_TEST_INBOX);
+  assert.match(sent[0].message.subject, /^\[TEST\]/);
+  assert.match(sent[0].message.html, /No order was placed/);
+  for (response of [{ error: "private" }, new Error("private")]) {
+    assert.equal(await testConfirmation(), "Acceptance unconfirmed. Check Resend before retrying.");
+    assert.equal(sent.at(-1).options.idempotencyKey, sent[0].options.idempotencyKey);
+  }
+});

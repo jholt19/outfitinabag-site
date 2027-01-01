@@ -8,37 +8,44 @@ export async function queueNotice(tx: Prisma.TransactionClient, key: string, ema
   await tx.fulfillmentNotice.upsert({ where: { key }, create: { key, email, message }, update: {} });
 }
 
-export async function sendDueNotices(now = new Date()) {
-  if (!resend) return;
+export async function sendDueNotices(now = new Date(), onlyKey?: string) {
+  const counts = { noticeAccepted: 0, noticeRetry: 0, noticeReview: 0, noticeErrors: 0 };
+  if (!resend) return { ...counts, noticeErrors: 1 };
   const rows = await prisma.fulfillmentNotice.findMany({
-    where: { sentAt: null, needsReview: false,
+    where: { key: onlyKey, sentAt: null, needsReview: false,
       AND: [{ OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }] },
         { OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }] }] },
     orderBy: { createdAt: "asc" }, take: 20,
   });
   for (const row of rows) {
     const first = row.firstAttemptAt ?? now;
+    const leaseUntil = new Date(now.getTime() + 5 * 60_000);
     const claim = await prisma.fulfillmentNotice.updateMany({
-      where: { key: row.key, sentAt: null, leaseUntil: row.leaseUntil, firstAttemptAt: row.firstAttemptAt, needsReview: false },
-      data: { leaseUntil: new Date(now.getTime() + 5 * 60_000), firstAttemptAt: first },
+      where: { key: row.key, sentAt: null, nextAttemptAt: row.nextAttemptAt, leaseUntil: row.leaseUntil, firstAttemptAt: row.firstAttemptAt, needsReview: false },
+      data: { leaseUntil, firstAttemptAt: first },
     });
     if (!claim.count) continue;
+    const where = { key: row.key, sentAt: null, leaseUntil, needsReview: false };
     if (now.getTime() - first.getTime() >= 20 * 60 * 60_000) {
-      await prisma.fulfillmentNotice.update({ where: { key: row.key }, data: { needsReview: true, leaseUntil: null } });
+      await prisma.fulfillmentNotice.updateMany({ where, data: { needsReview: true, leaseUntil: null, nextAttemptAt: null } });
+      counts.noticeReview++;
       continue;
     }
     try {
       const result = await resend.emails.send({
         from: marketplaceEmailSender("onboarding@resend.dev"), to: row.email,
-        subject: "OutfitInABag account update",
+        subject: row.key.startsWith("vendor:") ? "OutfitInABag vendor application update" : "OutfitInABag account update",
         text: `${row.message}\n\nOpen your OutfitInABag account for details.`,
       }, { idempotencyKey: row.key });
-      if (result.error) throw new Error("Email needs retry.");
-      await prisma.fulfillmentNotice.update({ where: { key: row.key }, data: { sentAt: new Date(), leaseUntil: null } });
+      if (result.error || !result.data?.id) throw new Error("Email needs retry.");
+      await prisma.fulfillmentNotice.updateMany({ where, data: { sentAt: new Date(), leaseUntil: null, nextAttemptAt: null } });
+      counts.noticeAccepted++;
     } catch {
-      await prisma.fulfillmentNotice.update({
-        where: { key: row.key }, data: { leaseUntil: null, nextAttemptAt: new Date(now.getTime() + 15 * 60_000) },
+      counts.noticeRetry++;
+      await prisma.fulfillmentNotice.updateMany({
+        where, data: { leaseUntil: null, nextAttemptAt: new Date(now.getTime() + 15 * 60_000) },
       });
     }
   }
+  return counts;
 }
