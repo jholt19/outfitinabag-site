@@ -420,3 +420,21 @@ test("concurrent vendor decisions queue once and retry only the selected notice"
   await setVendorStatus(vendor.id, "pending");
   assert.equal((await sendDueNotices(later, rejection)).noticeAccepted, 0);
 });
+
+test("waiting notice summary counts only unattempted rows without exposing recipients", settings, async () => {
+  const { waitingNoticeSummary } = await import("../lib/notice-summary.ts");
+  const before = await waitingNoticeSummary(prisma);
+  const count = (rows, category, field) => rows.find(row => row.category === category)?.[field] ?? 0;
+  const id = crypto.randomUUID();
+  await prisma.fulfillmentNotice.createMany({ data: [
+    { key: "shipment-"+id, email: "buyer@EXAMPLE.COM", message: "test" },
+    { key: "vendor:"+id, email: "owner@otherexample.com", message: "test" },
+    { key: "return-"+id, email: "buyer@example.com", message: "test", needsReview: true },
+    { key: "refund-"+id, email: "buyer@example.com", message: "test", firstAttemptAt: new Date() },
+  ] });
+  const rows = await waitingNoticeSummary(prisma);
+  for (const [category, field, delta] of [["Shipping","examples",1], ["Vendor decisions","other",1], ["Returns","examples",0], ["Refunds","examples",0]]) {
+    assert.equal(count(rows, category, field) - count(before, category, field), delta);
+  }
+  assert.doesNotMatch(JSON.stringify(rows), /@/);
+});
