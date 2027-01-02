@@ -13,7 +13,7 @@ test("schedule is disabled, staggered and matches real job handlers", () => {
   assert.equal(schedule.length, 5);
   for (const entry of schedule) {
     assert.equal(entry.enabled, false);
-    assert.match(readFileSync("app"+entry.path+"/route.ts","utf8"), /export async function GET/);
+    assert.match(readFileSync("app"+entry.path+"/route.ts","utf8"), new RegExp("export async function " + entry.method));
     for (const slot of entry.cronUTC.split(" ")[0].split(",")) {
       assert.ok(!slots.has(slot));
       slots.add(slot);

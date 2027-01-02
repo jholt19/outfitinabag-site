@@ -39,8 +39,14 @@ Never invoke it as an email test.
 
 ### Independent notification worker
 
-GET /api/jobs/notifications is disabled by default. It requires a dedicated
-NOTIFICATION_JOB_SECRET as a bearer token, distinct from CRON_SECRET, plus
+GET /api/jobs/notifications is a read-only authentication and configuration check.
+It never claims mail or records a completed delivery run. A successful GET with
+canRun false confirms access while delivery remains disabled. A redirect to
+Vercel sign-in is not an authenticated response. Never follow redirects with credentials.
+
+POST /api/jobs/notifications runs delivery and is disabled by default.
+Both methods require a dedicated
+NOTIFICATION_JOB_SECRET as a bearer token, distinct from CRON_SECRET. POST additionally requires
 MARKETPLACE_NOTIFICATION_JOB=enabled and RESEND_API_KEY. No schedule is installed.
 Review the recipient counts on /admin/orders/exceptions before activation.
 The worker can send real mail to stored recipients. It does not redirect mail

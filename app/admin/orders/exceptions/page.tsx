@@ -1,3 +1,4 @@
+import { notificationConfig } from "@/lib/notification-config";
 import { waitingNoticeSummary } from "@/lib/notice-summary";
 import { confirmationReview } from "@/lib/notification-review";
 import { EmailTest } from "./EmailTest";
@@ -31,6 +32,7 @@ async function retryHold(form: FormData) {
 
 export default async function CheckoutExceptions() {
   await requireAdmin();
+  const worker = notificationConfig();
   const setup = previewEmailSetup();
   const now = new Date();
   const [orders, holds, confirmations, attempted, review, accepted, summary] = await Promise.all([
@@ -106,6 +108,16 @@ export default async function CheckoutExceptions() {
       </section>
       <section className="space-y-3 rounded-2xl border border-black/10 p-5">
         <h2 className="text-xl font-semibold">Notification queue</h2>
+        <div className="rounded-xl border p-4">
+          <h3 className="font-semibold">Notification worker · {worker.canRun ? "Enabled" : "Inactive"}</h3>
+          <ul>
+            <li>Delivery switch · {worker.enabled ? "On" : "Off"}</li>
+            <li>Separate job secret · {worker.credentialsReady ? "Configured" : "Missing or shared"}</li>
+            <li>Email provider key · {worker.providerConfigured ? "Present" : "Missing"}</li>
+            <li>Preview confirmation retries · {worker.confirmationRetries ? "On" : "Off"}</li>
+          </ul>
+          <p>Configuration only. This check does not verify a schedule or send email.</p>
+        </div>
         <p>Shipping, returns, refunds and vendor decisions. Order confirmations and sample emails are tracked separately.</p>
         <ul>
           <li>Waiting for first attempt (excluding reserved addresses) · {summary.reduce((sum, row) => sum + row.other, 0)}</li>

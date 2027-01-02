@@ -440,7 +440,7 @@ test("waiting notice summary counts only unattempted rows without exposing recip
 });
 
 test("email-only worker skips a full batch of reserved addresses without changing them", settings, async () => {
-  const { GET } = await import("../app/api/jobs/notifications/route.ts");
+  const { GET, POST } = await import("../app/api/jobs/notifications/route.ts");
   const id = crypto.randomUUID();
   const where = { key: { startsWith: id } };
   await prisma.fulfillmentNotice.createMany({ data: Array.from({ length: 24 }, (_, i) => ({
@@ -453,10 +453,23 @@ test("email-only worker skips a full batch of reserved addresses without changin
   const env = process.env;
   try {
     process.env = { ...env, RESEND_API_KEY: "mock", NOTIFICATION_JOB_SECRET: "fixture", MARKETPLACE_NOTIFICATION_JOB: "off", CRON_SECRET: "financial" };
-    const run = token => GET(new Request("https://test.invalid/api/jobs/notifications", { headers: { authorization: "Bearer " + token } }));
+    const request = (token, method, suffix = "") => new Request("https://test.invalid/api/jobs/notifications" + suffix,
+      { method, headers: { authorization: "Bearer " + token } });
+    const run = token => POST(request(token, "POST"));
+    const probe = token => GET(request(token, "GET"));
     assert.equal((await run("financial")).status, 401);
+    assert.equal((await probe("financial")).status, 401);
     assert.equal((await run("fixture")).status, 503);
+    assert.equal((await (await probe("fixture")).json()).canRun, false);
     process.env.MARKETPLACE_NOTIFICATION_JOB = "enabled";
+    const response = await probe("fixture");
+    assert.match(response.headers.get("cache-control"), /no-store/);
+    const data = await response.json();
+    assert.equal(data.canRun, true);
+    assert.doesNotMatch(JSON.stringify(data), /fixture|financial|mock|@/);
+    assert.equal((await POST(request("fixture", "POST", "?dryRun=1"))).status, 400);
+    assert.equal((await prisma.fulfillmentNotice.findUniqueOrThrow({where:{key}})).firstAttemptAt, null);
+    assert.equal(notices.some(n => n.options.idempotencyKey === key), false);
     assert.equal((await run("fixture")).status, 200);
     assert.equal((await run("fixture")).status, 200);
     assert.equal(notices.filter(n => n.options.idempotencyKey === key).length, 1);
