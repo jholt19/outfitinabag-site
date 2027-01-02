@@ -476,3 +476,27 @@ test("email-only worker skips a full batch of reserved addresses without changin
     assert.deepEqual(await prisma.fulfillmentNotice.findMany({ where, orderBy: { key: "asc" } }), before);
   } finally { process.env = env; }
 });
+
+test("internal notification check validates configuration without network, delivery or credential disclosure", settings, async () => {
+  const { checkNotificationAuth } = await import("../lib/notification-probe.ts");
+  const env = process.env;
+  const original = globalThis.fetch;
+  const count = notices.length;
+  let calls = 0;
+  try {
+    globalThis.fetch = async () => { calls++; throw Error("Unexpected network"); };
+    const secret = "b".repeat(64);
+    process.env = { ...env, MARKETPLACE_NOTIFICATION_JOB: "enabled", RESEND_API_KEY: "mock",
+      CRON_SECRET: secret, NOTIFICATION_JOB_SECRET: secret };
+    assert.match(await checkNotificationAuth(), /Unavailable/);
+    process.env.CRON_SECRET = "different";
+    process.env.NOTIFICATION_JOB_SECRET = "64";
+    assert.match(await checkNotificationAuth(), /format/);
+    process.env.NOTIFICATION_JOB_SECRET = secret;
+    const result = await checkNotificationAuth();
+    assert.match(result, /^Passed/);
+    assert.ok(!result.includes(secret));
+    assert.equal(calls, 0);
+    assert.equal(notices.length, count);
+  } finally { globalThis.fetch = original; process.env = env; }
+});

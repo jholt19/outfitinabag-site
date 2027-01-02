@@ -1,3 +1,4 @@
+import { checkNotificationAuth } from "@/lib/notification-probe";
 import { notificationConfig } from "@/lib/notification-config";
 import { waitingNoticeSummary } from "@/lib/notice-summary";
 import { confirmationReview } from "@/lib/notification-review";
@@ -33,6 +34,7 @@ async function retryHold(form: FormData) {
 export default async function CheckoutExceptions() {
   await requireAdmin();
   const worker = notificationConfig();
+  const authCheck = process.env.VERCEL_ENV === "preview" ? await checkNotificationAuth() : null;
   const setup = previewEmailSetup();
   const now = new Date();
   const [orders, holds, confirmations, attempted, review, accepted, summary] = await Promise.all([
@@ -116,7 +118,8 @@ export default async function CheckoutExceptions() {
             <li>Email provider key · {worker.providerConfigured ? "Present" : "Missing"}</li>
             <li>Preview confirmation retries · {worker.confirmationRetries ? "On" : "Off"}</li>
           </ul>
-          <p>Configuration only. This check does not verify a schedule or send email.</p>
+          {authCheck && <p>Internal authentication check · {authCheck}</p>}
+          <p>This local check sends no mail. External scheduler access and timing are unverified.</p>
         </div>
         <p>Shipping, returns, refunds and vendor decisions. Order confirmations and sample emails are tracked separately.</p>
         <ul>
