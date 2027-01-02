@@ -1,3 +1,4 @@
+import { noticeCopy } from "@/lib/notice-content";
 import { queueNotice } from "@/lib/fulfillment-notices";
 import { prisma } from "@/lib/prisma";
 import { marketDayStart, canRequestReturn, recordedPolicy } from "@/lib/financial-policy";
@@ -62,7 +63,7 @@ export async function approveShipmentReturn(id: string, actorId: string, now = n
       data: { status: "APPROVED", approvedAt: now, shipBy, instructions },
     });
     if (!changed.count) return;
-    await queueNotice(tx, `return-${id}-approved`, request.order.email, `Your return was approved. Ship it before ${shipBy.toISOString()}. View instructions in your account.`);
+    await queueNotice(tx, `return-${id}-approved`, request.order.email, noticeCopy.approvedReturn(shipBy.toISOString()));
     await tx.financialAudit.create({ data: {
       actorId, kind: "RETURN_APPROVED", subjectId: id, detail: { shipByExclusive: shipBy.toISOString() },
     } });

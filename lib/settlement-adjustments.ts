@@ -1,3 +1,4 @@
+import { noticeCopy } from "@/lib/notice-content";
 import { queueNotice } from "@/lib/fulfillment-notices";
 import type Stripe from "stripe";
 import { prisma } from "@/lib/prisma";
@@ -185,7 +186,7 @@ export async function reconcileRefund(stripe: Stripe, refundId: string) {
           detail: { refundId: refund.id, amountCents: refund.amount },
         } });
       }
-      await queueNotice(tx, `refund-${staged.id}-completed`, staged.order.email, "Your refund was processed.");
+      await queueNotice(tx, `refund-${staged.id}-completed`, staged.order.email, noticeCopy.refund);
       const vendorShares = new Map<string, number>();
       for (const line of staged.lines) {
         const vendorId = line.orderItem.vendorId;

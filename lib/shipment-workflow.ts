@@ -1,3 +1,4 @@
+import { noticeCopy } from "@/lib/notice-content";
 import { ownedVendor } from "@/lib/authorization";
 import { prisma } from "@/lib/prisma";
 import { queueNotice } from "@/lib/fulfillment-notices";
@@ -26,7 +27,7 @@ export async function shipItem(vendorUserId: string, itemId: string, quantity: n
       orderId: item.orderId, vendorId: item.vendorId, carrier, trackingNumber,
       status: "SHIPPED", shippedAt: new Date(), lines: { create: { orderItemId: item.id, quantity } },
     } });
-    await queueNotice(tx, `shipment-${shipment.id}-shipped`, item.order.email, "A shipment is on its way.");
+    await queueNotice(tx, `shipment-${shipment.id}-shipped`, item.order.email, noticeCopy.shipping);
     await tx.financialAudit.create({ data: {
       actorId: vendorUserId, kind: "SHIPMENT_CREATED", subjectId: shipment.id, detail: { quantity, itemId },
     } });
@@ -58,7 +59,7 @@ export async function verifyDelivery(input: {
       actorId: input.actorId, kind: "DELIVERY_VERIFIED", subjectId: shipment.id,
       detail: { evidence: input.evidence, deliveredAt: input.deliveredAt.toISOString(), eventId: input.eventId },
     } });
-    await queueNotice(tx, `shipment-${shipment.id}-delivered`, shipment.order.email, "A shipment has been delivered.");
+    await queueNotice(tx, `shipment-${shipment.id}-delivered`, shipment.order.email, noticeCopy.delivery);
     return true;
   });
 }

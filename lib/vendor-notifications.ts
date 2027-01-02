@@ -1,3 +1,4 @@
+import { noticeCopy } from "@/lib/notice-content";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { queueNotice } from "@/lib/fulfillment-notices";
@@ -18,7 +19,7 @@ export async function setVendorStatus(id: string, status: string) {
     if (!vendor.email || status === "pending") return null;
     const key = prefix + randomUUID();
     const message = status === "approved"
-      ? "Your OutfitInABag vendor account has been approved. Open your dashboard to manage your bundles and inventory.\n" +
+      ? noticeCopy.vendor + "\n" +
         marketplaceSiteOrigin("https://www.outfitinabag.com") + "/vendor/dashboard"
       : "Thank you for applying to OutfitInABag. Your application was not approved at this time. You are welcome to reapply.";
     await queueNotice(tx, key, vendor.email, message);

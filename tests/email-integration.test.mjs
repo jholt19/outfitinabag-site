@@ -6,6 +6,7 @@ const sent = [];
 let response = { data: { id: "accepted" } };
 globalThis.FakeResend = class {
   constructor(key) {
+    this.batch = { send: (messages, options) => this.emails.send(messages, options) };
     this.emails = { send: async (message, options) => {
       sent.push({ key, message, options });
       if (response instanceof Error) throw response;
@@ -90,4 +91,36 @@ test("reserved addresses cannot reach the confirmation provider", async () => {
     await assert.rejects(sendOrderConfirmationEmail({ to }), /unavailable/);
   }
   assert.equal(sent.length, count);
+});
+
+test("five samples require admin, Preview, fixed inbox and five distinct receipts", async () => {
+  const { testNotifications } = await import("../app/admin/orders/exceptions/email-action.ts");
+  const env = process.env;
+  try {
+    process.env = { ...env, VERCEL_ENV: "preview", VERCEL_GIT_COMMIT_REF: "codex/marketplace-launch-reconciliation",
+      MARKETPLACE_PREVIEW_TEST_INBOX: "owner@example.invalid", MARKETPLACE_PREVIEW_TEST_EMAIL_KEY: "re_test" };
+    globalThis.admin = false;
+    sent.length = 0;
+    await assert.rejects(testNotifications(), /Denied/);
+    globalThis.admin = true;
+    process.env.VERCEL_ENV = "production";
+    assert.match(await testNotifications(), /disabled/);
+    assert.equal(sent.length, 0);
+    process.env.VERCEL_ENV = "preview";
+    response = { data: { data: [1,2,3,4,5].map(id => ({ id: String(id) })) } };
+    assert.match(await testNotifications("other@example.invalid"), /accepted five/);
+    const { key, message, options } = sent[0];
+    assert.equal(key, "re_test");
+    assert.equal(message.length, 5);
+    assert.equal(new Set(message.map(m => m.subject)).size, 5);
+    for (const m of message) {
+      assert.equal(m.to, "owner@example.invalid");
+      assert.equal(m.from, "orders@outfitinabag.com");
+      assert.match(m.subject, /^\[TEST\]/);
+      assert.match(m.text, /^Sample only/);
+    }
+    response.data.data.pop();
+    assert.match(await testNotifications(), /unconfirmed/);
+    assert.equal(sent[1].options.idempotencyKey, options.idempotencyKey);
+  } finally { process.env = env; }
 });

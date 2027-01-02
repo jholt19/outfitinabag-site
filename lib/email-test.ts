@@ -1,3 +1,4 @@
+import { noticeCopy, noticeText } from "@/lib/notice-content";
 import { reservedRecipient } from "@/lib/recipient-policy";
 import { Resend } from "resend";
 import { confirmationContent } from "@/lib/emails";
@@ -39,4 +40,31 @@ export async function sendSample() {
     // An interrupted request can still have been accepted.
   }
   return "Acceptance unconfirmed. Check Resend before retrying.";
+}
+
+export async function sendNoticeSamples() {
+  const to = previewEmailSetup()?.inbox;
+  if (!to) return "Test delivery is disabled.";
+  const messages = [
+    ["Shipping confirmation", noticeCopy.shipping],
+    ["Delivery confirmation", noticeCopy.delivery],
+    ["Return approval", noticeCopy.approvedReturn("the simulated deadline")],
+    ["Refund confirmation", noticeCopy.refund],
+    ["Vendor approval", noticeCopy.vendor],
+  ].map(([title, message]) => ({
+    from: orderSender, to, subject: "[TEST] OutfitInABag · " + title,
+    text: "Sample only. No action required. No account, order or payment has changed.\n\n" + noticeText(message),
+  }));
+  try {
+    const result = await new Resend(process.env.MARKETPLACE_PREVIEW_TEST_EMAIL_KEY).batch.send(
+      messages, { idempotencyKey: "oiab-preview-notices-v1", batchValidation: "strict" },
+    );
+    const ids = result.data?.data.map(row => row.id);
+    if (!result.error && ids?.length === messages.length && ids.every(Boolean) && new Set(ids).size === messages.length) {
+      return "Resend accepted five samples. Check your inbox and spam folder.";
+    }
+  } catch {
+    // Check provider history before repeating a request with an uncertain outcome.
+  }
+  return "Acceptance of all five samples is unconfirmed. Check Resend before retrying.";
 }
