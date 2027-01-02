@@ -16,7 +16,7 @@ const request = () => new Request("https://internal.invalid", { method: "POST", 
 
 test("private schedule checks Preview only with sending off and no external requests", async t => {
   const config = JSON.parse(readFileSync("vercel.json","utf8"));
-  assert.deepEqual(config.schedules, {"notification-check": {schedule:"*/15 * * * *",timezone:"UTC",function:"api/notification-check"}});
+  assert.deepEqual(config.schedules, {"shipping-sample": {schedule:"*/15 * * * *",timezone:"UTC",function:"api/shipping-sample"},"notification-check": {schedule:"*/15 * * * *",timezone:"UTC",function:"api/notification-check"}});
   const env = process.env;
   t.after(() => { process.env = env; });
   const fetch = t.mock.method(globalThis, "fetch", () => { throw Error("Network disabled"); });

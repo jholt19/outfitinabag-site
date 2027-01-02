@@ -2,7 +2,18 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
     "app/api/notification-check/route.ts": {
-      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
+    },
+    "app/api/shipping-sample/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
     }
   },
   "schedules": {
@@ -10,6 +21,11 @@
       "schedule": "*/15 * * * *",
       "timezone": "UTC",
       "function": "api/notification-check"
+    },
+    "shipping-sample": {
+      "schedule": "*/15 * * * *",
+      "timezone": "UTC",
+      "function": "api/shipping-sample"
     }
   }
 }

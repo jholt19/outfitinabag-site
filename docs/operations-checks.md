@@ -74,3 +74,13 @@ is part of this check. It verifies the handler in memory on the scheduled runtim
 Remove the rehearsal schedule before promotion. Production schedules default
 to active and the function rejects production. Review production cadence,
 cost, sender and recipient policy separately before scheduling delivery.
+
+### Temporary shipping sample
+
+On the reconciliation Preview branch only, enable shipping-sample for one hour
+once. Leave notification delivery and confirmation retries off. Check for one
+Resend message and matching shipping_sample_accepted receipt hashes across runs.
+All invocations share one provider idempotency key. The scheduled and actual
+times must both fall between 16:20 UTC January 2 and midnight UTC January 3,
+2027. Never extend the window or retry with a different key. Verify automatic
+disablement. Remove both rehearsal schedules and triggers before production.
