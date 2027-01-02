@@ -1,6 +1,6 @@
 import { handleSchedule } from "@vercel/schedules";
-import { checkNotificationAuth } from "../lib/notification-probe";
-import { notificationConfig } from "../lib/notification-config";
+import { checkNotificationAuth } from "../../../lib/notification-probe";
+import { notificationConfig } from "../../../lib/notification-config";
 
 // This private Preview rehearsal has no delivery, database or payment imports.
 export const POST = handleSchedule(async ({ name, scheduledAt }) => {

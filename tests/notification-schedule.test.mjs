@@ -4,9 +4,9 @@ import { registerHooks } from "node:module";
 import { readFileSync } from "node:fs";
 
 registerHooks({ resolve(name, context, resolve) {
-  return resolve(/^\.\.?\/(lib\/)?notification-(config|probe)$/.test(name) ? name + ".ts" : name, context);
+  return resolve(/^(\.\.?\/)+(lib\/)?notification-(config|probe)$/.test(name) ? name + ".ts" : name, context);
 }});
-const { POST } = await import("../api/notification-check.ts");
+const { POST } = await import("../app/api/notification-check/route.ts");
 const request = () => new Request("https://internal.invalid", { method: "POST", headers: {
   "ce-specversion":"1.0", "ce-type":"com.vercel.schedule.v1beta", "ce-source":"fixture",
   "ce-id":"fixture", "ce-vssscheduledat":"2027-01-01T00:00:00Z", "ce-vssscheduleid":"fixture",

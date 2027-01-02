@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
-    "api/notification-check.ts": {
+    "app/api/notification-check/route.ts": {
       "experimentalTriggers": [{ "type": "schedule/v1beta" }]
     }
   },
