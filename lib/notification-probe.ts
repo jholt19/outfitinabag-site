@@ -1,4 +1,4 @@
-import { notificationConfig } from "@/lib/notification-config";
+import { notificationConfig } from "./notification-config";
 import { createHash, timingSafeEqual } from "node:crypto";
 
 const digest = (value: string) => createHash("sha256").update(value).digest();

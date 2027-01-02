@@ -59,3 +59,18 @@ after 20 hours. Preview confirmation retries also require
 MARKETPLACE_CONFIRMATION_RETRIES=enabled and stop 20 hours after order creation.
 Monitor marketplace_job records for notifications and check Resend for final
 delivery. Disabling this worker leaves initial checkout and vendor sends intact.
+
+### Private Vercel Preview schedule rehearsal
+
+The static notification-check schedule in vercel.json is separate from the
+external scheduler proposal. It invokes a private function on a 15-minute UTC
+cadence with platform jitter. New Preview schedules start inactive.
+In Vercel Schedules select Preview and codex/marketplace-launch-reconciliation.
+Run notification-check once. A successful run logs notification_schedule_check
+with the scheduled and actual UTC times. For a bounded timing test use Enable
+for 1 Hour and compare multiple observations. Confirm it becomes inactive.
+No notification delivery, payment job, HTTP bearer request or database change
+is part of this check. It verifies the handler in memory on the scheduled runtime.
+Remove the rehearsal schedule before promotion. Production schedules default
+to active and the function rejects production. Review production cadence,
+cost, sender and recipient policy separately before scheduling delivery.

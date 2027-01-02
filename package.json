@@ -14,6 +14,7 @@
     "@clerk/nextjs": "7.15.3",
     "@prisma/client": "^5.22.0",
     "@stripe/stripe-js": "^8.6.1",
+    "@vercel/schedules": "0.1.0",
     "cloudinary": "^2.10.0",
     "dotenv": "^17.2.3",
     "next": "16.5.3",

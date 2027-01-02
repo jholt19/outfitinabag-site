@@ -24,6 +24,7 @@ if (connection) {
   process.env.MARKETPLACE_SHIPPING_KEY = Buffer.alloc(32, 11).toString("base64");
   registerHooks({
     resolve(specifier, context, nextResolve) {
+      if (specifier === "./notification-config") return nextResolve("./notification-config.ts", context);
       if (specifier === "@/lib/emails") {
         return { url: "data:text/javascript,export const sendOrderConfirmationEmail = globalThis.marketplaceConfirmationMock; export const resend = globalThis.marketplaceNoticeMock;", shortCircuit: true };
       }

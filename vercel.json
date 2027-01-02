@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/notification-check.ts": {
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+    }
+  },
+  "schedules": {
+    "notification-check": {
+      "schedule": "*/15 * * * *",
+      "timezone": "UTC",
+      "function": "api/notification-check"
+    }
+  }
+}
