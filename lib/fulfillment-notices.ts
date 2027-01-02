@@ -1,4 +1,4 @@
-import { noticeText } from "@/lib/notice-content";
+import { approvalSubject, noticeText } from "@/lib/notice-content";
 import { reservedRecipient, excludedRecipients } from "@/lib/recipient-policy";
 import { marketplaceEmailSender } from "@/lib/preview-isolation";
 import type { Prisma } from "@prisma/client";
@@ -37,7 +37,7 @@ export async function sendDueNotices(now = new Date(), onlyKey?: string) {
     try {
       const result = await resend.emails.send({
         from: marketplaceEmailSender("onboarding@resend.dev"), to: row.email,
-        subject: row.key.startsWith("vendor:") ? "OutfitInABag vendor application update" : "OutfitInABag account update",
+        subject: approvalSubject(row.message) ?? (row.key.startsWith("vendor:") ? "OutfitInABag vendor application update" : "OutfitInABag account update"),
         text: noticeText(row.message),
       }, { idempotencyKey: row.key });
       if (result.error || !result.data?.id) throw new Error("Email needs retry.");

@@ -63,7 +63,9 @@ export async function approveShipmentReturn(id: string, actorId: string, now = n
       data: { status: "APPROVED", approvedAt: now, shipBy, instructions },
     });
     if (!changed.count) return;
-    await queueNotice(tx, `return-${id}-approved`, request.order.email, noticeCopy.approvedReturn(shipBy.toISOString()));
+    await queueNotice(tx, `return-${id}-approved`, request.order.email, noticeCopy.approvedReturn(
+      new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeStyle: "long", timeZone: terms.marketTimeZone }).format(shipBy)
+    ));
     await tx.financialAudit.create({ data: {
       actorId, kind: "RETURN_APPROVED", subjectId: id, detail: { shipByExclusive: shipBy.toISOString() },
     } });

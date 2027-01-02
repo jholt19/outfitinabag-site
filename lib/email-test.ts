@@ -1,4 +1,4 @@
-import { noticeCopy, noticeText } from "@/lib/notice-content";
+import { approvalSubject, noticeCopy, noticeText } from "@/lib/notice-content";
 import { reservedRecipient } from "@/lib/recipient-policy";
 import { Resend } from "resend";
 import { confirmationContent } from "@/lib/emails";
@@ -42,29 +42,32 @@ export async function sendSample() {
   return "Acceptance unconfirmed. Check Resend before retrying.";
 }
 
-export async function sendNoticeSamples() {
+export async function sendNoticeSamples(approvalsOnly = false) {
   const to = previewEmailSetup()?.inbox;
   if (!to) return "Test delivery is disabled.";
-  const messages = [
+  const approvals = [
+    ["Return approval", noticeCopy.approvedReturn("midnight on January 12 (Central Time, example only)")],
+    ["Vendor approval", noticeCopy.vendor],
+  ];
+  const messages = (approvalsOnly ? approvals : [
     ["Shipping confirmation", noticeCopy.shipping],
     ["Delivery confirmation", noticeCopy.delivery],
-    ["Return approval", noticeCopy.approvedReturn("the simulated deadline")],
+    ...approvals,
     ["Refund confirmation", noticeCopy.refund],
-    ["Vendor approval", noticeCopy.vendor],
-  ].map(([title, message]) => ({
-    from: orderSender, to, subject: "[TEST] OutfitInABag · " + title,
+  ]).map(([title, message]) => ({
+    from: orderSender, to, subject: "[TEST] " + (approvalSubject(message) ?? "OutfitInABag · " + title),
     text: "Sample only. No action required. No account, order or payment has changed.\n\n" + noticeText(message),
   }));
   try {
     const result = await new Resend(process.env.MARKETPLACE_PREVIEW_TEST_EMAIL_KEY).batch.send(
-      messages, { idempotencyKey: "oiab-preview-notices-v1", batchValidation: "strict" },
+      messages, { idempotencyKey: approvalsOnly ? "oiab-preview-approvals-v2" : "oiab-preview-notices-v2", batchValidation: "strict" },
     );
     const ids = result.data?.data.map(row => row.id);
     if (!result.error && ids?.length === messages.length && ids.every(Boolean) && new Set(ids).size === messages.length) {
-      return "Resend accepted five samples. Check your inbox and spam folder.";
+      return approvalsOnly ? "Resend accepted both samples. Check your inbox and spam folder." : "Resend accepted five samples. Check your inbox and spam folder.";
     }
   } catch {
     // Check provider history before repeating a request with an uncertain outcome.
   }
-  return "Acceptance of all five samples is unconfirmed. Check Resend before retrying.";
+  return "Acceptance of all samples is unconfirmed. Check Resend before retrying.";
 }

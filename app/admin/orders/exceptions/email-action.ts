@@ -12,3 +12,8 @@ export async function testNotifications() {
   await requireAdmin();
   return sendNoticeSamples();
 }
+
+export async function testApprovals() {
+  await requireAdmin();
+  return sendNoticeSamples(true);
+}

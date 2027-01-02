@@ -124,3 +124,22 @@ test("five samples require admin, Preview, fixed inbox and five distinct receipt
     assert.equal(sent[1].options.idempotencyKey, options.idempotencyKey);
   } finally { process.env = env; }
 });
+
+test("approval retest sends only the two revised subjects to the configured inbox", async t => {
+  const env = process.env;
+  t.after(() => { process.env = env; });
+  process.env = { ...env, VERCEL_ENV: "preview", VERCEL_GIT_COMMIT_REF: "codex/marketplace-launch-reconciliation",
+    MARKETPLACE_PREVIEW_TEST_INBOX: "owner@example.invalid", MARKETPLACE_PREVIEW_TEST_EMAIL_KEY: "re_test" };
+  const { testApprovals } = await import("../app/admin/orders/exceptions/email-action.ts");
+  globalThis.admin = false;
+  await assert.rejects(testApprovals(), /Denied/);
+  globalThis.admin = true;
+  response = { data: { data: [{id:"one"},{id:"two"}] } };
+  assert.match(await testApprovals(), /accepted both/);
+  const { message, options } = sent.at(-1);
+  assert.equal(options.idempotencyKey, "oiab-preview-approvals-v2");
+  assert.equal(message.length, 2);
+  assert.match(message[0].subject, /return instructions/);
+  assert.match(message[1].subject, /vendor/);
+  assert.ok(message.every(m => m.to === "owner@example.invalid" && m.text.includes("The OutfitInABag team")));
+});
