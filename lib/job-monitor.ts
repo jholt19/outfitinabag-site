@@ -1,4 +1,4 @@
-type Job = "checkout" | "returns" | "settlement" | "reconciliation";
+type Job = "notifications" | "checkout" | "returns" | "settlement" | "reconciliation";
 
 // Only emit bounded operational metadata. Never log requests or provider payloads.
 export async function monitorJob(job: Job, work: () => Promise<Response>) {

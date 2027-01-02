@@ -13,7 +13,7 @@ export async function waitingNoticeSummary(db: PrismaClient) {
         WHEN key LIKE 'vendor:%' THEN 'Vendor decisions'
         ELSE 'Unclassified'
       END AS category,
-      lower(email) ~ '^[^@[:space:]]+@example[.](com|net|org)$' AS fixture
+      lower(btrim(email)) ~ '[@.]example[.](com|net|org)$' AS fixture
       FROM "FulfillmentNotice"
       WHERE "sentAt" IS NULL AND "firstAttemptAt" IS NULL AND NOT "needsReview"
     ) waiting

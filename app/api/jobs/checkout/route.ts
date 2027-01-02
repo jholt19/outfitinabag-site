@@ -1,5 +1,4 @@
 import { monitorJob } from "@/lib/job-monitor";
-import { retryPreviewConfirmations } from "@/lib/finalize-order";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { checkoutSandbox } from "@/lib/checkout-sandbox";
 import { prisma } from "@/lib/prisma";
@@ -36,6 +35,5 @@ async function run(req: Request) {
     const outcome = await reconcileCheckout(stripe, id).catch(() => "retry");
     outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
   }
-  const confirmations = await retryPreviewConfirmations();
-  return Response.json({ ...outcomes, confirmations });
+  return Response.json(outcomes);
 }

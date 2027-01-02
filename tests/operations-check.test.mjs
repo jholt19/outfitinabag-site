@@ -10,7 +10,7 @@ const log = (job, age, attention=false) => JSON.stringify({event:"marketplace_jo
 
 test("schedule is disabled, staggered and matches real job handlers", () => {
   const slots = new Set();
-  assert.equal(schedule.length, 4);
+  assert.equal(schedule.length, 5);
   for (const entry of schedule) {
     assert.equal(entry.enabled, false);
     assert.match(readFileSync("app"+entry.path+"/route.ts","utf8"), /export async function GET/);
@@ -24,7 +24,7 @@ test("schedule is disabled, staggered and matches real job handlers", () => {
 test("latest completion wins regardless of log order and missed intervals alert", async () => {
   const rows = await inspectRuns([log("checkout",1), log("checkout",2,true), log("settlement",30),
     log("returns",1,true), log("returns",1)],now);
-  assert.deepEqual(rows.map(r=>r.state),["healthy","review","overdue","missing"]);
+  assert.deepEqual(rows.map(r=>r.state),["healthy","review","overdue","missing","missing"]);
   await assert.rejects(inspectRuns([log("returns",-1)],now));
 });
 

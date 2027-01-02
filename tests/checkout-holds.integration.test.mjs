@@ -198,7 +198,7 @@ test("one idempotent discounted multi-vendor checkout consumes holds and sends o
   assert.equal(emails.filter(({ idempotencyKey }) => idempotencyKey === `order-confirmation/${order.id}`).length, 1);
   assert.ok(order.confirmationSentAt);
   // Simulate provider acceptance followed by a lost local acknowledgement.
-  const { retryPreviewConfirmations } = await import("../lib/finalize-order.ts");
+  const { retryPreviewConfirmations } = await import("../lib/order-confirmations.ts");
   const env = process.env;
   try {
     process.env = { ...env, VERCEL_ENV: "preview", RESEND_API_KEY: "fixture", MARKETPLACE_CONFIRMATION_RETRIES: "enabled" };
@@ -437,4 +437,29 @@ test("waiting notice summary counts only unattempted rows without exposing recip
     assert.equal(count(rows, category, field) - count(before, category, field), delta);
   }
   assert.doesNotMatch(JSON.stringify(rows), /@/);
+});
+
+test("email-only worker skips a full batch of reserved addresses without changing them", settings, async () => {
+  const { GET } = await import("../app/api/jobs/notifications/route.ts");
+  const id = crypto.randomUUID();
+  const where = { key: { startsWith: id } };
+  await prisma.fulfillmentNotice.createMany({ data: Array.from({ length: 24 }, (_, i) => ({
+    key: id + i, email: "buyer@" + ["EXAMPLE.COM", "example.net", "sub.example.org"][i%3],
+    message: "fixture", createdAt: new Date(0),
+  })) });
+  const before = await prisma.fulfillmentNotice.findMany({ where, orderBy: { key: "asc" } });
+  const key = "deliver-" + id;
+  await prisma.fulfillmentNotice.create({ data: { key, email: "buyer@test.invalid", message: "mock" } });
+  const env = process.env;
+  try {
+    process.env = { ...env, RESEND_API_KEY: "mock", NOTIFICATION_JOB_SECRET: "fixture", MARKETPLACE_NOTIFICATION_JOB: "off", CRON_SECRET: "financial" };
+    const run = token => GET(new Request("https://test.invalid/api/jobs/notifications", { headers: { authorization: "Bearer " + token } }));
+    assert.equal((await run("financial")).status, 401);
+    assert.equal((await run("fixture")).status, 503);
+    process.env.MARKETPLACE_NOTIFICATION_JOB = "enabled";
+    assert.equal((await run("fixture")).status, 200);
+    assert.equal((await run("fixture")).status, 200);
+    assert.equal(notices.filter(n => n.options.idempotencyKey === key).length, 1);
+    assert.deepEqual(await prisma.fulfillmentNotice.findMany({ where, orderBy: { key: "asc" } }), before);
+  } finally { process.env = env; }
 });

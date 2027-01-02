@@ -1,3 +1,4 @@
+import { reservedRecipient, excludedRecipients } from "@/lib/recipient-policy";
 import { marketplaceEmailSender } from "@/lib/preview-isolation";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -12,12 +13,13 @@ export async function sendDueNotices(now = new Date(), onlyKey?: string) {
   const counts = { noticeAccepted: 0, noticeRetry: 0, noticeReview: 0, noticeErrors: 0 };
   if (!resend) return { ...counts, noticeErrors: 1 };
   const rows = await prisma.fulfillmentNotice.findMany({
-    where: { key: onlyKey, sentAt: null, needsReview: false,
+    where: { NOT: excludedRecipients, key: onlyKey, sentAt: null, needsReview: false,
       AND: [{ OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }] },
         { OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }] }] },
     orderBy: { createdAt: "asc" }, take: 20,
   });
   for (const row of rows) {
+    if (reservedRecipient(row.email)) continue;
     const first = row.firstAttemptAt ?? now;
     const leaseUntil = new Date(now.getTime() + 5 * 60_000);
     const claim = await prisma.fulfillmentNotice.updateMany({

@@ -33,7 +33,7 @@ export default async function CheckoutExceptions() {
   await requireAdmin();
   const setup = previewEmailSetup();
   const now = new Date();
-  const [orders, holds, confirmations, queued, attempted, review, accepted, summary] = await Promise.all([
+  const [orders, holds, confirmations, attempted, review, accepted, summary] = await Promise.all([
     prisma.order.findMany({
       where: { status: "paid_exception", exceptionResolvedAt: null },
       select: { id: true, orderNumber: true, exceptionCode: true },
@@ -52,11 +52,10 @@ export default async function CheckoutExceptions() {
       select: { id: true, orderNumber: true, email: true, stripeSessionId: true, createdAt: true, confirmationClaimedAt: true },
       orderBy: { createdAt: "asc" }, take: 100,
     }),
-    prisma.fulfillmentNotice.count({ where: { sentAt: null, needsReview: false, firstAttemptAt: null } }),
     prisma.fulfillmentNotice.count({ where: { sentAt: null, needsReview: false, firstAttemptAt: { not: null } } }),
     prisma.fulfillmentNotice.count({ where: { sentAt: null, needsReview: true } }),
     prisma.fulfillmentNotice.count({ where: { sentAt: { not: null } } }),
-    process.env.VERCEL_ENV === "preview" ? waitingNoticeSummary(prisma) : [],
+    waitingNoticeSummary(prisma),
   ]);
   return (
     <main className="mx-auto max-w-5xl space-y-8 px-4 py-10">
@@ -109,7 +108,8 @@ export default async function CheckoutExceptions() {
         <h2 className="text-xl font-semibold">Notification queue</h2>
         <p>Shipping, returns, refunds and vendor decisions. Order confirmations and sample emails are tracked separately.</p>
         <ul>
-          <li>Waiting for first attempt · {queued}</li>
+          <li>Waiting for first attempt (excluding reserved addresses) · {summary.reduce((sum, row) => sum + row.other, 0)}</li>
+          <li>Reserved addresses skipped before first attempt · {summary.reduce((sum, row) => sum + row.examples, 0)}</li>
           <li>In progress or awaiting retry · {attempted}</li>
           <li>Needs review · {review}</li>
           <li>Recorded as sent · {accepted}</li>
@@ -117,13 +117,13 @@ export default async function CheckoutExceptions() {
         {summary.length > 0 && (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <caption className="text-left font-semibold">Waiting notices by recipient domain</caption>
+              <caption className="text-left font-semibold">Unattempted notices by recipient domain</caption>
               <thead><tr><th>Type</th><th>Reserved example</th><th>Other</th></tr></thead>
               <tbody>{summary.map(row => (
                 <tr key={row.category}><th scope="row">{row.category}</th><td>{row.examples}</td><td>{row.other}</td></tr>
               ))}</tbody>
             </table>
-            <p>Review other addresses before sending. A domain alone cannot verify an inbox.</p>
+            <p>Reserved example addresses are excluded from delivery. Their records are retained.</p>
           </div>
         )}
         <p>These counts do not confirm inbox delivery. Opening this page sends no messages.</p>

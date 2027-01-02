@@ -1,3 +1,4 @@
+import { reservedRecipient } from "@/lib/recipient-policy";
 import { Resend } from "resend";
 import { confirmationContent } from "@/lib/emails";
 import { orderSender } from "@/lib/preview-isolation";
@@ -14,6 +15,7 @@ export function previewEmailSetup(env = process.env) {
   else if (!/^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[a-zA-Z]{2,}$/.test(inbox)) {
     issues.push("Enter one test inbox address without spaces or extra lines.");
   }
+  if (inbox && reservedRecipient(inbox)) issues.push("Choose a real test inbox outside reserved example domains.");
   if (!key) issues.push("MARKETPLACE_PREVIEW_TEST_EMAIL_KEY is missing.");
   else if (!key.startsWith("re_") || /\s/.test(key)) {
     issues.push("Check the test key format for missing characters, spaces or extra lines.");

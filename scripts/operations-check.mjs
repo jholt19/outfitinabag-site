@@ -3,7 +3,7 @@ import { createInterface } from "node:readline";
 
 // An external scheduler proposal. Nothing in the app registers or invokes these jobs.
 export const schedule = [
-  ["checkout", 5, 0], ["returns", 5, 1], ["settlement", 15, 2], ["reconciliation", 15, 3],
+  ["checkout", 5, 0], ["returns", 5, 1], ["settlement", 15, 2], ["reconciliation", 15, 3], ["notifications", 5, 4],
 ].map(([job, minutes, offset]) => ({
   job, minutes, cronUTC: Array.from({length: 60 / minutes}, (_, i) => offset + minutes * i).join(",") + " * * * *",
   method: "GET", path: "/api/jobs/" + job, enabled: false,

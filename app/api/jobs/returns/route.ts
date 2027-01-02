@@ -3,7 +3,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { checkoutSandbox } from "@/lib/checkout-sandbox";
 import { prisma } from "@/lib/prisma";
 import { executeRefund, executeReversal } from "@/lib/refund-execution";
-import { queueNotice, sendDueNotices } from "@/lib/fulfillment-notices";
+import { queueNotice } from "@/lib/fulfillment-notices";
 
 const digest = (input: string) => createHash("sha256").update(input).digest();
 export const dynamic = "force-dynamic";
@@ -38,6 +38,5 @@ async function run(req: Request) {
   for (const row of reversals) count(`reversal_${await executeReversal(stripe, row.id).catch(() => "retry")}`);
   for (const row of dueReturns) await prisma.$transaction((tx) =>
     queueNotice(tx, `return-${row.id}-deadline`, row.order.email, `Your return shipping deadline is ${row.shipBy?.toISOString()}.`));
-  Object.assign(outcomes, await sendDueNotices());
   return Response.json(outcomes);
 }

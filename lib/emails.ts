@@ -1,3 +1,4 @@
+import { reservedRecipient } from "@/lib/recipient-policy";
 import { marketplaceEmailSender } from "@/lib/preview-isolation";
 import { Resend } from "resend";
 
@@ -33,7 +34,7 @@ export async function sendOrderConfirmationEmail({
   total: string;
   idempotencyKey: string;
 }) {
-  if (!resend || !to) throw new Error("Email delivery is unavailable.");
+  if (!resend || !to || reservedRecipient(to)) throw new Error("Email delivery is unavailable.");
 
   const result = await resend.emails.send({
     from: emailFrom,
@@ -56,7 +57,7 @@ export async function sendShippingUpdateEmail({
   carrier?: string | null;
   trackingNumber?: string | null;
 }) {
-  if (!resend || !to) return;
+  if (!resend || !to || reservedRecipient(to)) return;
 
   await resend.emails.send({
     from: emailFrom,

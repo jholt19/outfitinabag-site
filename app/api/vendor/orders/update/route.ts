@@ -2,6 +2,7 @@ import { ownedVendor } from "@/lib/authorization";
 import { marketplaceEmailSender, marketplaceSiteOrigin } from "@/lib/preview-isolation";
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
+import { reservedRecipient } from "@/lib/recipient-policy";
 import { Resend } from "resend";
 
 import { prisma } from "@/lib/prisma";
@@ -130,7 +131,7 @@ export async function POST(req: Request) {
 
     const resend = getResendClient();
 
-    if (shouldEmailCustomer && resend) {
+    if (shouldEmailCustomer && resend && !reservedRecipient(updatedItem.order.email!)) {
       const trackUrl = trackingLink(
         updatedItem.trackingCarrier,
         updatedItem.trackingNumber

@@ -4,9 +4,9 @@ Use Node 24 in a trusted local process. These standalone commands never start th
 
 ## Scheduling rehearsal
 
-Run `node scripts/operations-check.mjs plan` for a disabled external scheduler template in UTC. The proposed intervals are five minutes for checkout and returns and fifteen minutes for settlement and reconciliation. The offset separates start times. Confirm cost, provider limits, execution duration and batch throughput before choosing a cadence. This is not a Vercel Cron configuration.
+Run `node scripts/operations-check.mjs plan` for a disabled external scheduler template in UTC. The proposed intervals are five minutes for checkout, notifications and returns and fifteen minutes for settlement and reconciliation. The offset separates start times. Confirm cost, provider limits, execution duration and batch throughput before choosing a cadence. This is not a Vercel Cron configuration.
 
-Before activation, bind the approved deployment and environment, use the matching bearer CRON_SECRET over HTTPS, disable redirects and overlapping runs, and alert on non-2xx responses. Use approved machine access for deployment protection. Never disable sign-in for testing. Prove the scheduler can reach a harmless authenticated test endpoint before enabling workers. Checkout can finalize orders and retry email. Returns and settlement can move money. Activation requires separate review.
+Before activation, bind the approved deployment and environment, use the matching bearer CRON_SECRET over HTTPS (notifications use NOTIFICATION_JOB_SECRET instead), disable redirects and overlapping runs, and alert on non-2xx responses. Use approved machine access for deployment protection. Never disable sign-in for testing. Prove the scheduler can reach a harmless authenticated test endpoint before enabling workers. Checkout can finalize orders and attempt their initial confirmations. Returns and settlement can move money. Activation requires separate review.
 
 Export only marketplace_job completion records from one deployment as newline-delimited JSON, one raw log object per line. Run `node scripts/operations-check.mjs jobs < completions.ndjson`. Include at least the last 30 minutes and use synchronized clocks. Missing jobs, a latest run needing attention, or no completion for two proposed intervals fail the check. Run the check from independent monitoring so a stopped scheduler can still trigger an alert. Verify with one omitted job. Review historical failures separately. Stop scheduling and reconcile provider records before replaying uncertain work.
 
@@ -34,6 +34,22 @@ to disable earlier deployments as well.
 
 Vendor decisions attempt delivery immediately. Repeated saves of the same
 status do not enqueue another message. Superseded unsent notices are flagged
-for review and should not be replayed. The returns job handles queued shipping,
-return and refund notices and retries. It also processes financial operations.
-Do not run it as an email test. No schedule is enabled by this change.
+for review and should not be replayed. The returns job queues reminders and can move funds.
+Never invoke it as an email test.
+
+### Independent notification worker
+
+GET /api/jobs/notifications is disabled by default. It requires a dedicated
+NOTIFICATION_JOB_SECRET as a bearer token, distinct from CRON_SECRET, plus
+MARKETPLACE_NOTIFICATION_JOB=enabled and RESEND_API_KEY. No schedule is installed.
+Review the recipient counts on /admin/orders/exceptions before activation.
+The worker can send real mail to stored recipients. It does not redirect mail
+to the sample inbox. Reserved example.com, example.net and example.org
+addresses and their subdomains remain in the database without delivery attempts.
+
+Each run handles up to 20 notices. Claims expire after five minutes. Failed
+attempts reuse the same delivery key after 15 minutes and go to manual review
+after 20 hours. Preview confirmation retries also require
+MARKETPLACE_CONFIRMATION_RETRIES=enabled and stop 20 hours after order creation.
+Monitor marketplace_job records for notifications and check Resend for final
+delivery. Disabling this worker leaves initial checkout and vendor sends intact.

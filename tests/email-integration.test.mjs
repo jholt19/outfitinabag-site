@@ -83,3 +83,11 @@ test("historical Preview confirmations distinguish fixture addresses without rep
   assert.doesNotMatch(confirmationReview(order, cutoff, false), /Reserved|closed/);
   assert.doesNotMatch(confirmationReview({ ...order, email: "buyer@otherexample.com" }, cutoff, true), /Reserved|buyer/);
 });
+
+test("reserved addresses cannot reach the confirmation provider", async () => {
+  const count = sent.length;
+  for (const to of ["buyer@EXAMPLE.com", "buyer@example.net ", "buyer@sub.example.org"]) {
+    await assert.rejects(sendOrderConfirmationEmail({ to }), /unavailable/);
+  }
+  assert.equal(sent.length, count);
+});
